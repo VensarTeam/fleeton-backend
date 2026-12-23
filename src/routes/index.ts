@@ -3,7 +3,14 @@ import healthRoutes from '../modules/health/health.routes';
 import assetRoutes from '../modules/assets/assets.routes';
 import authRoutes from '../modules/auth/auth.routes';
 
+import { getLocations, getProjects } from '../modules/locations/locations.controller';
+
+import { getDashboard } from '../modules/dashboard/dashboard.controller';
+
 const router = Router();
+router.get('/dashboard', getDashboard);
+router.get('/locations', getLocations);
+router.get('/projects', getProjects);
 router.use('/health', healthRoutes);
 router.use('/assets', assetRoutes);
 router.use('/auth', authRoutes);
