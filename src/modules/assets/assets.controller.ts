@@ -7,6 +7,7 @@ export const getAssets: RequestHandler = async (_req, res) => {
     SELECT
       asset.Subcode AS Vehicle_id,
       asset.MjCode AS MjCode,
+      asset.LocationId AS LocationId,
       assetGroup.AssetType AS Asset_type,
       assetGroup.Accnt AS Category,
       asset.AssetDesc AS assets_description,

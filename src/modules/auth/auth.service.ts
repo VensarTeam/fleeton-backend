@@ -52,8 +52,13 @@ export async function authenticate(input: LoginInput): Promise<LoginResult | und
   };
 }
 
+// India Standard Time is UTC+05:30 throughout the year.
+export function nextMidnightIST(seconds: number) {
+  return (Math.floor((seconds + 19800) / 86400) + 1) * 86400 - 19800;
+}
+
 /** Re-read profile and active status after OTP before issuing a token. */
-export async function completeWebLogin(userId: string, email: string): Promise<LoginResult & { token?: string; expiresIn?: number }> {
+export async function completeWebLogin(userId: string, email: string, renewalHash?: string, deadline?: number): Promise<LoginResult & { token?: string; expiresIn?: number; expiresAt?: number; sessionEndsAt?: number }> {
   const pool = await getMssqlPool();
   const result = await pool.request().input('UserID', sql.VarChar(6), userId).query<LoginResult>(`
     SELECT U.UserID, U.EmpID, COALESCE(E.FirstName, U.UserName) AS UserName, U.UserMobile, U.UserOffMailId,
@@ -72,8 +77,12 @@ export async function completeWebLogin(userId: string, email: string): Promise<L
   if (!user?.UserID || user.UserOffMailId?.trim().toLowerCase() !== email.toLowerCase()) {
     return { IsSuccess: false, Message: 'User account changed. Please log in again.' };
   }
-  const { secret, expiresIn } = getWebAuthConfig();
-  const token = jwt.sign({ userId, roleId: user.RoleId ?? null }, secret,
+  const { secret, expiresIn: lifetime } = getWebAuthConfig();
+  const iat = Math.floor(Date.now() / 1000);
+  const sessionEnd = deadline ?? nextMidnightIST(iat);
+  const expiresIn = Math.min(lifetime, sessionEnd - iat);
+  if (expiresIn <= 0) return { IsSuccess: false, Message: 'Session expired.' };
+  const token = jwt.sign({ userId, renewalHash, iat, sessionEnd, roleId: user.RoleId ?? null }, secret,
     { algorithm: 'HS256', subject: userId, issuer: 'fleeton', audience: 'fleeton-web', expiresIn });
-  return { ...user, IsSuccess: true, Message: 'Login successful.', token, expiresIn };
+  return { ...user, IsSuccess: true, Message: 'Login successful.', token, expiresIn, expiresAt: (iat + expiresIn) * 1000, sessionEndsAt: sessionEnd * 1000 };
 }

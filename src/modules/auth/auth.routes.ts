@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import { failure } from '../../core/response';
-import { login, verifyLoginOtp, resendLoginOtp } from './auth.controller';
+import { requireWebUser } from '../../middleware/bearer.middleware';
+import { createRefresh, login, verifyLoginOtp, resendLoginOtp } from './auth.controller';
 
 /** Per-process limit. Shared deployments should enforce a shared limit at the gateway. */
 export function createLoginLimiter(): RequestHandler {
@@ -25,6 +26,7 @@ export function createLoginLimiter(): RequestHandler {
 }
 
 const router = Router();
+router.post('/refresh', requireWebUser, createRefresh());
 router.use(createLoginLimiter());
 router.post('/login', login);
 router.post('/verify-login-otp', verifyLoginOtp);

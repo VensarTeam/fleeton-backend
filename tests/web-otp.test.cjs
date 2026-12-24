@@ -154,8 +154,39 @@ test('final login checks active profile and email and issues a token without dev
       algorithms: ['HS256'], issuer: 'fleeton', audience: 'fleeton-web',
     });
     assert.equal(payload.sub, identity.userId);
-    assert.equal(payload.exp - payload.iat, 3600);
+    assert.equal(payload.exp, Math.min(payload.iat + 3600, payload.sessionEnd));
+    assert.equal(result.expiresAt, payload.exp * 1000);
+    assert.equal(new Date(result.sessionEndsAt).toISOString().slice(11), '18:30:00.000Z');
+    assert.equal((await completeWebLogin(identity.userId, identity.email, undefined, payload.iat)).IsSuccess, false);
     assert.equal(payload.deviceId, undefined);
+
+    const { requireWebUser } = require('../src/middleware/bearer.middleware');
+    const { createRefresh } = require('../src/modules/auth/auth.controller');
+    const app = express();
+    app.use(express.json());
+    app.post('/verify', createVerifyLoginOtp({ consume: () => identity }));
+    app.post('/refresh', requireWebUser, createRefresh());
+    const server = app.listen(0, '127.0.0.1');
+    await require('node:events').once(server, 'listening');
+    try {
+      const post = (path, body, headers = {}) => fetch('http://127.0.0.1:' + server.address().port + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+      });
+      const verified = await post('/verify', { challengeId: 'a'.repeat(64), otp: '123456' });
+      const cookie = verified.headers.get('set-cookie');
+      assert.match(cookie, /HttpOnly/);
+      const session = await verified.json();
+      const headers = { Authorization: 'Bearer ' + session.token };
+      assert.equal((await post('/refresh', identity, headers)).status, 401);
+      headers.Cookie = cookie.split(';')[0];
+      const refreshed = await post('/refresh', identity, headers);
+      assert.equal(refreshed.status, 200);
+      assert.equal((await refreshed.json()).sessionEndsAt, session.sessionEndsAt);
+      users = [];
+      assert.equal((await post('/refresh', identity, headers)).status, 401);
+    } finally {
+      server.close();
+    }
     users = [];
     assert.equal((await completeWebLogin(identity.userId, identity.email)).IsSuccess, false);
     users = [{ UserID: identity.userId, UserOffMailId: 'changed@example.com' }];

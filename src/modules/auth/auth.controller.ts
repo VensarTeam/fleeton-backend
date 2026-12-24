@@ -1,4 +1,5 @@
-import type { RequestHandler } from 'express';
+import { createHash, randomBytes } from 'node:crypto';
+import type { RequestHandler, Response } from 'express';
 import { failure } from '../../core/response';
 import { authenticate, completeWebLogin } from './auth.service';
 import { AuthError, loginOtp, validateWebAuthConfig } from './login-otp.service';
@@ -55,7 +56,8 @@ export function createVerifyLoginOtp(otpService = loginOtp, complete = completeW
     }
     try {
       const identity = otpService.consume(challengeId, otp);
-      const result = await complete(identity.userId, identity.email);
+      const proof = randomBytes(32).toString('hex');
+      const result = await complete(identity.userId, identity.email.trim(), digest(proof));
       if (!result.IsSuccess) {
         failure(res, 401, result.Message);
         return;
@@ -63,22 +65,11 @@ export function createVerifyLoginOtp(otpService = loginOtp, complete = completeW
 
       if (!result.UserID || !result.token) throw new Error('Incomplete login result.');
 
-      res.json({
-        success: true,
-        message: 'Login successful.',
-        token: result.token,
-        tokenType: 'Bearer',
-        expiresIn: result.expiresIn,
-        user: {
-          userId: result.UserID,
-          employeeId: result.EmpID ?? null,
-          name: result.UserName ?? null,
-          mobileNumber: result.UserMobile ?? null,
-          email: result.UserOffMailId ?? null,
-          roleId: result.RoleId ?? null,
-          role: result.Role ?? null,
-        },
+      res.cookie('fleeton_renew', proof, {
+        path: '/api/v1/auth/refresh', httpOnly: true, sameSite: 'strict',
+        secure: req.secure || process.env.NODE_ENV === 'production', maxAge: (result.expiresIn ?? 3600) * 1000,
       });
+      sendSession(res, result);
     } catch (error) {
       if (error instanceof AuthError) { failure(res, error.status, error.message); return; }
       // Database errors can include request parameters; keep credentials out of logs.
@@ -108,3 +99,54 @@ export function createResendLoginOtp(otpService = loginOtp): RequestHandler {
 export const login = createLogin();
 export const verifyLoginOtp = createVerifyLoginOtp();
 export const resendLoginOtp = createResendLoginOtp();
+
+function digest(proof: string) {
+  return createHash('sha256').update(proof).digest('hex');
+}
+
+function sendSession(res: Response, result: Awaited<ReturnType<typeof completeWebLogin>>) {
+  res.json({
+    success: true,
+    message: 'Login successful.',
+    token: result.token,
+    tokenType: 'Bearer',
+    expiresIn: result.expiresIn,
+    expiresAt: result.expiresAt,
+    sessionEndsAt: result.sessionEndsAt,
+    user: {
+      userId: result.UserID,
+      employeeId: result.EmpID ?? null,
+      name: result.UserName ?? null,
+      mobileNumber: result.UserMobile ?? null,
+      email: result.UserOffMailId ?? null,
+      roleId: result.RoleId ?? null,
+      role: result.Role ?? null,
+    },
+  });
+}
+
+// Keep the same browser binding across renewals so concurrent tabs stay valid.
+export function createRefresh(complete = completeWebLogin): RequestHandler {
+  return async (req, res, next) => {
+    const proof = req.headers.cookie?.match(/(?:^|; *)fleeton_renew=([a-f0-9]{64})(?:;|$)/)?.[1];
+    const email = req.body?.email;
+    if (!Number.isSafeInteger(res.locals.sessionEnd) || !proof || digest(proof) !== res.locals.renewalHash || typeof email !== 'string' || !email) {
+      failure(res, 401, 'Please sign in again.');
+      return;
+    }
+    try {
+      const result = await complete(res.locals.userId, email.trim(), digest(proof), res.locals.sessionEnd);
+      if (!result.IsSuccess || !result.token || !result.expiresIn) {
+        failure(res, 401, 'Please sign in again.');
+        return;
+      }
+      res.cookie('fleeton_renew', proof, {
+        path: '/api/v1/auth/refresh', httpOnly: true, sameSite: 'strict',
+        secure: req.secure || process.env.NODE_ENV === 'production', maxAge: result.expiresIn * 1000,
+      });
+      sendSession(res, result);
+    } catch {
+      next(new Error('Session renewal failed.'));
+    }
+  };
+}

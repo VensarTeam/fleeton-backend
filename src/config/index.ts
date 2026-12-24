@@ -1,7 +1,12 @@
+import { resolve } from 'node:path';
 import dotenv from 'dotenv';
 import type { config as MssqlConfig } from 'mssql';
 
-dotenv.config({ quiet: true });
+const root = resolve(__dirname, '../..');
+dotenv.config({
+  path: [resolve(root, '.env.local'), resolve(root, '.env')],
+  quiet: true,
+});
 
 function readPort(name: string, defaultPort: number): number {
   const port = Number(process.env[name] || defaultPort);
