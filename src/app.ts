@@ -1,5 +1,6 @@
 import cors from 'cors';
 import express from 'express';
+import { isAllowedCorsOrigin } from './config';
 import { errorHandler, notFound } from './middleware/error.middleware';
 import { getLiveness } from './modules/health/health.controller';
 import apiRoutes from './routes';
@@ -7,7 +8,17 @@ import { createAssetOperation } from './modules/assets/create-asset.openapi';
 
 const app = express();
 app.disable('x-powered-by');
-app.use(cors());
+app.use(cors({
+  origin(origin, callback) {
+    // Browser requests send Origin. Proxies, curl, and same-origin navigations do not.
+    callback(null, isAllowedCorsOrigin(origin));
+  },
+  credentials: true,
+  methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Accept', 'Authorization'],
+  exposedHeaders: ['Retry-After'],
+  optionsSuccessStatus: 204,
+}));
 app.use(express.json());
 app.get('/api-docs/openapi.json', (_req, res) => {
   res.json(openApiSpec);
@@ -34,7 +45,7 @@ const openApiSpec = {
     '/api/v1/auth/login': {
       post: {
         summary: 'Verify web credentials and email a login OTP',
-        description: 'Loads an active user with a parameterized inline SQL query, then verifies the submitted password against App.Users.PasswordHash using bcrypt. Sends a six-digit OTP to the official email. No token or profile is returned until OTP verification. Codes expire in five minutes, allow five guesses, and have a 60-second resend cooldown.',
+        description: 'Loads an active user with a parameterized inline SQL query, then verifies the submitted password against App.Users.Pwd, falling back to the bcrypt App.Users.PasswordHash. Sends a six-digit OTP to the official email. No token or profile is returned until OTP verification. Codes expire in five minutes, allow five guesses, and have a 60-second resend cooldown.',
         operationId: 'login',
         requestBody: {
           required: true,
@@ -42,7 +53,7 @@ const openApiSpec = {
             type: 'object', required: ['mobileNumber', 'password'],
             properties: {
               mobileNumber: { type: 'string', pattern: '^\\d{10,12}$', example: '9876543210' },
-              password: { type: 'string', format: 'password', minLength: 1, maxLength: 72, description: 'Send the original password over HTTPS, up to 72 UTF-8 bytes. The backend verifies it using bcrypt; passwords are never sent to SQL.' },
+              password: { type: 'string', format: 'password', minLength: 1, maxLength: 72, description: 'Send the original password over HTTPS, up to 72 UTF-8 bytes. The backend verifies it in memory; passwords are never sent to SQL.' },
             },
           } } },
         },

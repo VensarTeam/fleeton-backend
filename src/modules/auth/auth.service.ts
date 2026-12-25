@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import sql from 'mssql';
 import { compare } from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -17,15 +18,37 @@ export type LoginResult = {
   UserOffMailId?: string | null;
 };
 
-type LoginUser = Omit<LoginResult, 'IsSuccess' | 'Message'> & { PasswordHash: string | null };
+type LoginUser = Omit<LoginResult, 'IsSuccess' | 'Message'> & { Pwd: string | null; PasswordHash: string | null };
 const dummyHash = '$2b$12$byls6MT/hyiplqrFOTJ5XerGqpGy/56xP5vy0UAuOtiaIct8Oi1p.';
+
+const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest();
+
+/** Match App.Users.Pwd as the Vensar Tool backend does: MD5 digest, or a plaintext value not yet migrated. */
+function matchesPwd(password: string, stored: string | null | undefined): boolean {
+  if (typeof stored !== 'string' || !stored.trim()) return false;
+  const value = stored.trim();
+  if (/^[a-f0-9]{32}$/i.test(value)) {
+    const digest = createHash('md5').update(password, 'utf8').digest();
+    return timingSafeEqual(digest, Buffer.from(value, 'hex'));
+  }
+  // A stored hash must never be accepted as the password itself.
+  if (/^\$2[aby]\$/.test(value)) return false;
+  return timingSafeEqual(sha256(password), sha256(stored));
+}
+
+/** Match the bcrypt App.Users.PasswordHash; a dummy comparison keeps timing uniform when it is missing. */
+async function matchesPasswordHash(password: string, stored: string | null | undefined): Promise<boolean> {
+  const validHash = typeof stored === 'string' && /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(stored);
+  const matches = await compare(password, validHash ? stored : dummyHash);
+  return validHash && matches;
+}
 
 export async function authenticate(input: LoginInput): Promise<LoginResult | undefined> {
   const pool = await getMssqlPool();
   const result = await pool.request()
     .input('MobileNumber', sql.NVarChar(12), input.mobileNumber)
     .query<LoginUser>(`
-      SELECT TOP (2) U.PasswordHash,
+      SELECT TOP (2) U.Pwd, U.PasswordHash,
         U.UserID, U.EmpID, COALESCE(E.FirstName, U.UserName) AS UserName,
         U.UserMobile, U.UserOffMailId, userRole.RoleId, userRole.Role
       FROM App.Users AS U
@@ -41,10 +64,10 @@ export async function authenticate(input: LoginInput): Promise<LoginResult | und
         AND ISNULL(U.UserActive, 0) = 1
     `);
   const user = result.recordset.length === 1 ? result.recordset[0] : undefined;
-  const validHash = typeof user?.PasswordHash === 'string'
-    && /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(user.PasswordHash);
-  const matches = await compare(input.password, validHash ? user!.PasswordHash! : dummyHash);
-  if (!user || !validHash || !matches) return { IsSuccess: false, Message: 'Invalid mobile number or password.' };
+  // Either column may authenticate the user: Pwd first, then PasswordHash.
+  const matches = matchesPwd(input.password, user?.Pwd)
+    || await matchesPasswordHash(input.password, user?.PasswordHash);
+  if (!user || !matches) return { IsSuccess: false, Message: 'Invalid mobile number or password.' };
   return {
     IsSuccess: true, Message: 'Login successful.', UserID: user.UserID,
     EmpID: user.EmpID, UserName: user.UserName, UserMobile: user.UserMobile,
