@@ -26,6 +26,36 @@ export function getHttpPort(): number {
   return readPort('PORT', 3001);
 }
 
+const defaultCorsOrigins = [
+  'http://127.0.0.1:3001',
+  'http://localhost:3001',
+  'http://127.0.0.1:5173',
+  'http://localhost:5173',
+  'http://127.0.0.1:5174',
+  'http://localhost:5174',
+  'https://fleeton.vensar.in',
+];
+
+export function getCorsOrigins(): string[] {
+  const configured = process.env.CORS_ORIGINS?.split(',').map((origin) => origin.trim()).filter(Boolean);
+  return configured?.length ? configured : defaultCorsOrigins;
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin);
+    return (url.protocol === 'http:' || url.protocol === 'https:')
+      && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === '::1');
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedCorsOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  return getCorsOrigins().includes(origin) || isLoopbackOrigin(origin);
+}
+
 export function getWebAuthConfig() {
   const secret = requireSetting('JWT_SECRET');
   if (Buffer.byteLength(secret) < 32) throw new Error('JWT_SECRET must contain at least 32 bytes.');

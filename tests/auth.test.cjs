@@ -116,10 +116,11 @@ test('eleventh attempt is limited before authentication', async () => {
   }, true);
 });
 
-test('inline login verifies bcrypt PasswordHash and excludes hashes from results', async () => {
+test('inline login verifies Pwd, then bcrypt PasswordHash, and excludes hashes from results', async () => {
   const db = require('../src/core/database/mssql.connection');
   const { authenticate } = require('../src/modules/auth/auth.service');
   const { hash } = require('bcryptjs');
+  const { createHash } = require('node:crypto');
   const original = db.getMssqlPool;
   const storedHash = await hash(valid.password, 4);
   let rows = [{ UserID: 'USR001', PasswordHash: storedHash }];
@@ -131,10 +132,10 @@ test('inline login verifies bcrypt PasswordHash and excludes hashes from results
         assert.deepEqual(bound, [['MobileNumber', 12, valid.mobileNumber]]);
         assert.match(query, /U.UserMobile = @MobileNumber/);
         assert.match(query, /ISNULL\(U.UserActive, 0\) = 1/);
-        assert.match(query, /U.PasswordHash/);
+        assert.match(query, /U.Pwd, U.PasswordHash/);
         assert.match(query, /COALESCE\(E.FirstName, U.UserName\)/);
         assert.match(query, /ORDER BY UR.AppID, UR.RoleID/);
-        assert.ok(!/\bPwd\b|@Password|DeviceId|UserDeviceSessions|\bEXEC\b/i.test(query));
+        assert.ok(!/@Password|\bUPDATE\b|DeviceId|UserDeviceSessions|\bEXEC\b/i.test(query));
         return { recordset: rows };
       },
       async execute() { assert.fail('Login must not execute a stored procedure'); },
@@ -151,8 +152,31 @@ test('inline login verifies bcrypt PasswordHash and excludes hashes from results
     }
     rows = [];
     assert.deepEqual(await authenticate(valid), rejected);
-    rows = [{ UserID: 'USR001', PasswordHash: null, Pwd: valid.password }];
-    assert.deepEqual(await authenticate(valid), rejected);
+    const md5 = value => createHash('md5').update(value).digest('hex');
+    const otherHash = await hash('other-password', 4);
+    for (const row of [
+      { Pwd: md5(valid.password), PasswordHash: null },
+      { Pwd: md5(valid.password).toUpperCase(), PasswordHash: null },
+      { Pwd: valid.password, PasswordHash: null },
+      { Pwd: md5(valid.password), PasswordHash: otherHash },
+      { Pwd: md5('other-password'), PasswordHash: storedHash },
+    ]) {
+      rows = [{ UserID: 'USR001', ...row }];
+      const matched = await authenticate(valid);
+      assert.equal(matched.IsSuccess, true);
+      assert.equal(matched.Pwd, undefined);
+      assert.equal(matched.PasswordHash, undefined);
+      assert.deepEqual(await authenticate({ ...valid, password: 'wrong-password' }), rejected);
+    }
+    // Stored digests are not usable as passwords.
+    for (const Pwd of [md5(valid.password), storedHash]) {
+      rows = [{ UserID: 'USR001', Pwd, PasswordHash: null }];
+      assert.deepEqual(await authenticate({ ...valid, password: Pwd }), rejected);
+    }
+    for (const Pwd of [null, '', '   ']) {
+      rows = [{ UserID: 'USR001', Pwd, PasswordHash: null }];
+      assert.deepEqual(await authenticate(valid), rejected);
+    }
     rows = [{ UserID: 'USR001', PasswordHash: 'unsupported' }];
     assert.deepEqual(await authenticate(valid), rejected);
     rows = [{ UserID: 'USR001', PasswordHash: storedHash }, { UserID: 'USR002', PasswordHash: storedHash }];
@@ -181,5 +205,44 @@ test('application mounts the login endpoint and publishes its OpenAPI contract',
       });
       assert.equal(otpResponse.status, 400);
     }
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('credentialed browser requests receive an allowed CORS origin', async () => {
+  const app = require('../src/app').default;
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const allowed = await fetch(`${base}/api/v1/auth/login`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://127.0.0.1:5173',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type,authorization',
+      },
+    });
+    assert.equal(allowed.status, 204);
+    assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://127.0.0.1:5173');
+    assert.equal(allowed.headers.get('access-control-allow-credentials'), 'true');
+    assert.match(allowed.headers.get('access-control-expose-headers') || '', /Retry-After/i);
+
+    const swagger = await fetch(`${base}/api/v1/auth/login`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:3001',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+    });
+    assert.equal(swagger.status, 204);
+    assert.equal(swagger.headers.get('access-control-allow-origin'), 'http://localhost:3001');
+    assert.equal(swagger.headers.get('access-control-allow-credentials'), 'true');
+
+    const denied = await fetch(`${base}/health`, {
+      headers: { Origin: 'http://evil.example' },
+    });
+    assert.equal(denied.status, 200);
+    assert.equal(denied.headers.get('access-control-allow-origin'), null);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
