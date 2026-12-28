@@ -2,6 +2,7 @@ import { Router } from 'express';
 import healthRoutes from '../modules/health/health.routes';
 import assetRoutes from '../modules/assets/assets.routes';
 import authRoutes from '../modules/auth/auth.routes';
+import fleetxRoutes from '../modules/fleetx/fleetx.routes';
 
 import { getLocations, getProjects } from '../modules/locations/locations.controller';
 
@@ -14,5 +15,6 @@ router.get('/projects', getProjects);
 router.use('/health', healthRoutes);
 router.use('/assets', assetRoutes);
 router.use('/auth', authRoutes);
+router.use('/fleetx', fleetxRoutes);
 
 export default router;

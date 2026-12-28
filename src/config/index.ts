@@ -59,7 +59,7 @@ export function isAllowedCorsOrigin(origin: string | undefined): boolean {
 export function getWebAuthConfig() {
   const secret = requireSetting('JWT_SECRET');
   if (Buffer.byteLength(secret) < 32) throw new Error('JWT_SECRET must contain at least 32 bytes.');
-  return { secret, expiresIn: 3600 };
+  return { secret };
 }
 
 export function getSmtpConfig() {

@@ -10,6 +10,10 @@ Fleeton uses Node.js 24, TypeScript, Express, and a shared Microsoft SQL Server 
 
 To run the compiled service, use `npm run build` followed by `npm start`.
 
+## Fleetx live-data storage
+
+The backend fetches and saves Fleetx live data immediately on startup and every 60 seconds using `dbo.Machinery_FleetX_SaveLive`. Repeated readings are deduplicated by vehicle ID and timestamp. `POST /api/v1/fleetx/sync/live` also triggers a manual sync with a valid web-login bearer token and no body. See [database/FLEETX.md](database/FLEETX.md) for SQL deployment order, backend credentials, returned counts, and supported tables. Run `npm run test:fleetx` to verify the integration with mocked Fleetx and SQL dependencies.
+
 ## Project layout
 
 ```text
@@ -74,7 +78,7 @@ OTP emails use the Connect email layout with FleetON branding, an inline Vensar 
 }
 ```
 
-Returns `{ "success": true, "message": "Login successful.", "token": "<JWT>", "tokenType": "Bearer", "expiresIn": 3600, "user": { "userId": "...", "employeeId": "...", "name": "...", "mobileNumber": "...", "email": "...", "roleId": 1, "role": "..." } }`. Missing optional profile fields are null. Passwords, face data, and personal email are excluded. Tokens use HS256, issuer `fleeton`, audience `fleeton-web`, and a one-hour expiry. This change issues tokens for web login; existing resource routes do not yet enforce bearer authentication.
+Returns `{ "success": true, "message": "Login successful.", "token": "<JWT>", "tokenType": "Bearer", "expiresIn": 3600, "user": { "userId": "...", "employeeId": "...", "name": "...", "mobileNumber": "...", "email": "...", "roleId": 1, "role": "..." } }`. Missing optional profile fields are null. Passwords, face data, and personal email are excluded. Tokens use HS256, issuer `fleeton`, audience `fleeton-web`, and expire at the next midnight IST (UTC+05:30). The returned expiresIn is the number of seconds remaining until midnight; expiresAt and sessionEndsAt are that deadline in Unix milliseconds. This change issues tokens for web login; existing resource routes do not yet enforce bearer authentication.
 
 `POST /api/v1/auth/resend-login-otp` accepts `challengeId` and returns the challenge response. Resend is available after 60 seconds. It invalidates the previous code without extending the original five-minute expiry or resetting the five-attempt limit. Start credential login again after expiry or exhausted attempts.
 

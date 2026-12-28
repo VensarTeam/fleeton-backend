@@ -132,6 +132,48 @@ test('HTTP credentials, resend and verification flow never completes login befor
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
+test('sessions remain valid past one hour and expire exactly at midnight IST', async t => {
+  const db = require('../src/core/database/mssql.connection');
+  const { completeWebLogin } = require('../src/modules/auth/auth.service');
+  const original = db.getMssqlPool, originalSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'test-secret-'.repeat(4);
+  db.getMssqlPool = async () => ({ request() { return {
+    input() { return this; },
+    async query() { return { recordset: [{ UserID: identity.userId, UserOffMailId: identity.email }] }; },
+  }; } });
+  let now;
+  t.mock.method(Date, 'now', () => now);
+  try {
+    for (const [loginAt, midnight] of [
+      ['2026-12-28T06:30:00Z', '2026-12-28T18:30:00Z'],
+      ['2026-12-28T18:29:59Z', '2026-12-28T18:30:00Z'],
+      ['2026-12-28T18:30:00Z', '2026-12-29T18:30:00Z'],
+      ['2026-12-31T18:29:59Z', '2026-12-31T18:30:00Z'],
+    ]) {
+      now = Date.parse(loginAt);
+      const result = await completeWebLogin(identity.userId, identity.email);
+      const end = Date.parse(midnight) / 1000;
+      assert.equal(result.expiresAt, end * 1000);
+      assert.equal(result.sessionEndsAt, result.expiresAt);
+      assert.equal(result.expiresIn, end - now / 1000);
+      const options = { algorithms: ['HS256'], issuer: 'fleeton', audience: 'fleeton-web' };
+      assert.equal(jwt.verify(result.token, process.env.JWT_SECRET,
+        { ...options, clockTimestamp: end - 1 }).exp, end);
+      if (result.expiresIn > 3601) {
+        assert.doesNotThrow(() => jwt.verify(result.token, process.env.JWT_SECRET,
+          { ...options, clockTimestamp: now / 1000 + 3601 }));
+      }
+      assert.throws(() => jwt.verify(result.token, process.env.JWT_SECRET,
+        { ...options, clockTimestamp: end }), { name: 'TokenExpiredError' });
+      now = end * 1000;
+      assert.equal((await completeWebLogin(identity.userId, identity.email, undefined, end)).IsSuccess, false);
+    }
+  } finally {
+    db.getMssqlPool = original;
+    if (originalSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = originalSecret;
+  }
+});
+
 test('final login checks active profile and email and issues a token without device calls', async () => {
   const db = require('../src/core/database/mssql.connection');
   const { completeWebLogin } = require('../src/modules/auth/auth.service');
@@ -154,7 +196,7 @@ test('final login checks active profile and email and issues a token without dev
       algorithms: ['HS256'], issuer: 'fleeton', audience: 'fleeton-web',
     });
     assert.equal(payload.sub, identity.userId);
-    assert.equal(payload.exp, Math.min(payload.iat + 3600, payload.sessionEnd));
+    assert.equal(payload.exp, payload.sessionEnd);
     assert.equal(result.expiresAt, payload.exp * 1000);
     assert.equal(new Date(result.sessionEndsAt).toISOString().slice(11), '18:30:00.000Z');
     assert.equal((await completeWebLogin(identity.userId, identity.email, undefined, payload.iat)).IsSuccess, false);

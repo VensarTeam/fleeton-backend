@@ -42,6 +42,26 @@ const openApiSpec = {
   },
   servers: [{ url: '/' }],
   paths: {
+    '/api/v1/fleetx/sync/live': {
+      post: {
+        summary: 'Fetch Fleetx live vehicles and save them in SQL Server',
+        description: 'Fetches the Fleetx live snapshot with server credentials and executes dbo.Machinery_FleetX_SaveLive. Updates vehicles, drivers, devices and latest status; inserts deduplicated tracking history and an API log. Individual readings with no usable vehicle ID or time are skipped by SQL. Dates are stored in IST. No request body is needed. Concurrent syncs in this process return 409; the procedure serializes database writes across processes.',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'Snapshot saved, including empty snapshots.', content: { 'application/json': { schema: {
+            type: 'object', properties: {
+              success: { type: 'boolean', example: true }, apiLogId: { type: 'string', example: '123' },
+              rowsReceived: { type: 'integer' }, rowsSkipped: { type: 'integer' }, historyRowsInserted: { type: 'integer' },
+            },
+          } } } },
+          '401': { description: 'Missing or expired web login token.' },
+          '409': { description: 'A live sync is already running.' },
+          '502': { description: 'Fleetx authentication, response format, or upstream request failed.' },
+          '503': { description: 'Fleetx credentials are missing, or database save failed.' },
+          '504': { description: 'Fleetx request timed out.' },
+        },
+      },
+    },
     '/api/v1/auth/login': {
       post: {
         summary: 'Verify web credentials and email a login OTP',
@@ -95,7 +115,7 @@ const openApiSpec = {
           },
         } } } },
         responses: {
-          '200': { description: 'Login completed. Bearer token expires in one hour.', content: { 'application/json': { schema: {
+          '200': { description: 'Login completed. Bearer token expires at the next midnight IST (UTC+05:30).', content: { 'application/json': { schema: {
             type: 'object', required: ['success', 'message', 'token', 'tokenType', 'expiresIn', 'user'], properties: {
               success: { type: 'boolean' }, message: { type: 'string' }, token: { type: 'string' },
               tokenType: { type: 'string', example: 'Bearer' }, expiresIn: { type: 'integer', example: 3600 },

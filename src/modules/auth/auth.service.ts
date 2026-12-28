@@ -100,10 +100,10 @@ export async function completeWebLogin(userId: string, email: string, renewalHas
   if (!user?.UserID || user.UserOffMailId?.trim().toLowerCase() !== email.toLowerCase()) {
     return { IsSuccess: false, Message: 'User account changed. Please log in again.' };
   }
-  const { secret, expiresIn: lifetime } = getWebAuthConfig();
+  const { secret } = getWebAuthConfig();
   const iat = Math.floor(Date.now() / 1000);
-  const sessionEnd = deadline ?? nextMidnightIST(iat);
-  const expiresIn = Math.min(lifetime, sessionEnd - iat);
+  const sessionEnd = Math.min(deadline ?? Infinity, nextMidnightIST(iat));
+  const expiresIn = sessionEnd - iat;
   if (expiresIn <= 0) return { IsSuccess: false, Message: 'Session expired.' };
   const token = jwt.sign({ userId, renewalHash, iat, sessionEnd, roleId: user.RoleId ?? null }, secret,
     { algorithm: 'HS256', subject: userId, issuer: 'fleeton', audience: 'fleeton-web', expiresIn });
