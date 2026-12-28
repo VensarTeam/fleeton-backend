@@ -58,6 +58,23 @@ test('renewal list is bounded while total counts include every alert', () => {
   assert.equal(result.renewalAlerts.total, 25);
   assert.equal(result.renewalAlerts.items.length, 20);
   assert.equal(result.summary.assetsWithDocumentAlerts, 25);
+  assert.equal(result.projects[0].assetsWithDocumentAlerts, 25);
+});
+
+test('project renewal vehicle counts count each asset once across multiple documents and respect project identity', () => {
+  const result = buildDashboard([
+    { ...asset, InsuredUpto: '2026-12-22', TaxUpto: asOf },
+    { ...asset, assetId: '6', PermitUpto: '2027-01-22' },
+    { ...asset, assetId: '7', InsuredUpto: '2027-02-01' },
+    { ...asset, locationId: 2, InsuredUpto: '2026-12-22' },
+    { ...asset, assetId: '8', locationId: null, project: null },
+  ], locations, asOf);
+  const first = result.projects.find(p => p.locationId === 1);
+  assert.equal(first.renewalAlerts, 3);
+  assert.equal(first.assetsWithDocumentAlerts, 2);
+  assert.equal(result.projects.find(p => p.locationId === 2).assetsWithDocumentAlerts, 1);
+  assert.equal(result.projects.find(p => p.locationId === null).assetsWithDocumentAlerts, 0);
+  assert.equal(result.projects.reduce((sum, p) => sum + p.assetsWithDocumentAlerts, 0), result.summary.assetsWithDocumentAlerts);
 });
 
 test('HTTP endpoint validates filters and scopes data while preserving global master metadata', async t => {

@@ -10,7 +10,7 @@ function emptyDocuments() { return { total: 0, expired: 0, expiringSoon: 0, vali
 const statusKeys = { Expired: 'expired', 'Expiring Soon': 'expiringSoon', Valid: 'valid', 'Not recorded': 'notRecorded' } as const;
 
 export function buildDashboard(assets: DashboardAsset[], locations: DashboardLocation[], asOf: string) {
-  const projects = new Map<string, { locationId: number | null; name: string; assetCount: number; activeAssets: number; renewalAlerts: number }>();
+  const projects = new Map<string, { locationId: number | null; name: string; assetCount: number; activeAssets: number; renewalAlerts: number; assetsWithDocumentAlerts: number }>();
   const categories = new Map<string, { name: string; assetCount: number; activeAssets: number }>();
   const statuses = new Map<string, number>();
   const documents = emptyDocuments();
@@ -26,7 +26,7 @@ export function buildDashboard(assets: DashboardAsset[], locations: DashboardLoc
     if (!assigned) unassignedAssets++;
     statuses.set(status, (statuses.get(status) ?? 0) + 1);
     const projectKey = row.locationId === null ? 'unassigned' : String(row.locationId);
-    const project = projects.get(projectKey) ?? { locationId: row.locationId, name: asset.project, assetCount: 0, activeAssets: 0, renewalAlerts: 0 };
+    const project = projects.get(projectKey) ?? { locationId: row.locationId, name: asset.project, assetCount: 0, activeAssets: 0, renewalAlerts: 0, assetsWithDocumentAlerts: 0 };
     project.assetCount++; if (active) project.activeAssets++;
     projects.set(projectKey, project);
     const categoryName = asset.category || 'Unspecified';
@@ -47,7 +47,10 @@ export function buildDashboard(assets: DashboardAsset[], locations: DashboardLoc
           expiryDate: doc.expiryDate, daysRemaining: doc.daysRemaining, status: doc.status });
       }
     }
-    if (hasAlerts) assetsWithDocumentAlerts++;
+    if (hasAlerts) {
+      assetsWithDocumentAlerts++;
+      project.assetsWithDocumentAlerts++;
+    }
   }
   const compare = (a: { assetCount: number; name: string }, b: { assetCount: number; name: string }) => b.assetCount - a.assetCount || a.name.localeCompare(b.name);
   alerts.sort((a, b) => a.daysRemaining - b.daysRemaining || a.assetKey.localeCompare(b.assetKey) || a.type.localeCompare(b.type));
