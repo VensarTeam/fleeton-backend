@@ -171,7 +171,11 @@ export function createFuelService(client = createFleetxClient(), repository = fu
     if (failure && failure.retryAt > now()) return failure;
     if (!running.has(key)) {
       void sync(input).then(() => failures.delete(key)).catch(() => {
-        failures.set(key, { retryAt: now() + 30_000, message: 'Fuel data is temporarily unavailable. Retrying automatically.' });
+        const upstreamRetryAt = client.cooldownUntil?.() ?? 0;
+        failures.set(key, {
+          retryAt: upstreamRetryAt > now() ? upstreamRetryAt : now() + 30_000,
+          message: 'Fuel data is temporarily unavailable. Retrying automatically.',
+        });
         if (failures.size > 100) failures.delete(failures.keys().next().value!);
       });
     }
@@ -254,9 +258,11 @@ export function createFuelService(client = createFleetxClient(), repository = fu
         message: failure?.message, retryAfter: failure ? Math.max(1, Math.ceil((failure.retryAt - now()) / 1000)) : 3 };
     },
     async refreshRecent() {
+      // A 429 applies to the whole Fleetx account. Let that window expire before
+      // walking the automatic report list and queuing a burst of doomed refreshes.
+      if ((client.cooldownUntil?.() ?? 0) > now()) return;
       const queries = [
         ...automaticFuelQueries(now()),
-        ...await repository.recentQueries(now() - 86_400_000),
       ];
       const seen = new Set<string>();
       let failed = 0;

@@ -5,6 +5,13 @@ export function createFleetxClient(send: typeof fetch = fetch) {
   let token = process.env.FLEETX_ACCESS_TOKEN?.trim() || '';
   let loginRequest: Promise<void> | undefined;
   let fuelRetryAt = 0;
+  let nextFuelRequestAt = 0;
+
+  async function paceFuelRequest() {
+    const wait = Math.max(0, nextFuelRequestAt - Date.now());
+    if (wait) await new Promise<void>(resolve => setTimeout(resolve, wait));
+    nextFuelRequestAt = Date.now() + 1000;
+  }
 
   async function login() {
     const username = process.env.FLEETX_USERNAME;
@@ -32,6 +39,7 @@ export function createFleetxClient(send: typeof fetch = fetch) {
   }
 
   return {
+    cooldownUntil(): number { return fuelRetryAt; },
     async reverseAddresses(coordinates: {id:string;latitude:number;longitude:number}[]): Promise<unknown> {
       if(!token)await renew();
       const request=()=>send('https://api.fleetx.io/api/v1/geocode/reverse/bulk',{
@@ -62,9 +70,11 @@ export function createFleetxClient(send: typeof fetch = fetch) {
           redirect: 'error', signal: AbortSignal.timeout(30000),
         });
         const sentToken = token;
+        await paceFuelRequest();
         let response = await request();
         if (response.status === 401) {
           if (token === sentToken) await renew();
+          await paceFuelRequest();
           response = await request();
         }
         if (response.status === 429) {

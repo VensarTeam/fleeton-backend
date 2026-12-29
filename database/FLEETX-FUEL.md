@@ -26,8 +26,8 @@ overlapping scheduler runs. Without requiring a page visit it backfills the
 rolling last 30 IST calendar days (including today), and materializes Today,
 7-day and 30-day vehicle, summary, consumption and analytics reports. Today
 refreshes every minute; multi-day recent reports every five minutes. Historical
-source snapshots expire after 24 hours. Up to eight other recently requested
-ranges are also refreshed. History is loaded on demand.
+source snapshots expire after 24 hours. Custom ranges refresh on demand when
+opened. History is loaded on demand.
 Daily compact sensor snapshots are durable backfill checkpoints: if a later
 day fails, the next run reuses the completed days instead of downloading them
 again. A failed range does not prevent other presets from being refreshed.
@@ -36,7 +36,8 @@ derived from those saved reports without additional Fleetx requests. Analytics
 then refreshes in the background. Empty sensor days remain unavailable readings,
 not invented zero consumption. At IST midnight new rolling window keys are
 prepared automatically; previous report snapshots are retained.
-Identical in-process requests share a promise, and upstream requests are serialized.
+Identical in-process requests share a promise, upstream requests are serialized,
+and fuel requests are paced to one per second.
 HTTP 429 starts a cooldown using Retry-After (default five minutes). Failed
 refreshes never replace a successful report. No deletion/retention job is enabled.
 
