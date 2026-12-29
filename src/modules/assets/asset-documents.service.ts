@@ -11,6 +11,9 @@ export function createAssetDocumentsService(repository: AssetDocumentsRepository
   const getStorage = () => storage ??= storageFactory();
   return {
     async listAll() { return repository.listAll(); },
+    async listPhotos() {
+      return (await repository.listPhotos()).map(({documentId,accnt,subcode,mjCode,documentNo,isActive,fileName})=>({documentId,accnt,subcode,mjCode,documentNo,isActive,fileName}));
+    },
     async upload(reference: AssetReference, metadata: DocumentMetadata, file: Express.Multer.File | undefined, createdBy: string) {
       if (!await repository.exists(reference)) throw new HttpError(404, 'Asset not found for accnt, subcode and mjCode.');
       const validated = await validateAssetFile(file, metadata.documentType);
@@ -39,6 +42,12 @@ export function createAssetDocumentsService(repository: AssetDocumentsRepository
       if (!document.filePath.startsWith(store.prefix(reference))) throw new HttpError(409, 'The document does not have a managed B3 path.');
       try { return { documentId: document.documentId, fileName: document.fileName, url: await store.download(document.filePath, document.fileName), expiresIn: 300 }; }
       catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(502, 'B3 Cloud download is unavailable.'); }
+    },
+    async removeImage(reference: AssetReference, id: string, userId: string) {
+      const document = await repository.find(reference, id);
+      if (!document || document.documentType !== 'ASSET_IMAGE') throw new HttpError(404, 'Asset photo not found.');
+      // Retain the private object for recovery; remove it from active galleries only.
+      await repository.deactivateImage(reference, id, userId);
     },
   };
 }
