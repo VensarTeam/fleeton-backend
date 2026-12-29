@@ -32,6 +32,18 @@ export function createFleetxClient(send: typeof fetch = fetch) {
   }
 
   return {
+    async reverseAddresses(coordinates: {id:string;latitude:number;longitude:number}[]): Promise<unknown> {
+      if(!token)await renew();
+      const request=()=>send('https://api.fleetx.io/api/v1/geocode/reverse/bulk',{
+        method:'POST',headers:{Authorization:`Bearer ${token}`,Accept:'application/json','Content-Type':'application/json'},
+        body:JSON.stringify({lang:'en',coordinates}),redirect:'error',signal:AbortSignal.timeout(30000),
+      });
+      const sentToken=token;
+      let response=await request();
+      if(response.status===401){if(token===sentToken)await renew();response=await request();}
+      if(!response.ok)throw new HttpError(502,'Refueling locations are unavailable.');
+      return response.json();
+    },
     async get(path: string, params: Record<string, string | number | boolean> = {}): Promise<unknown> {
       if (Date.now() < fuelRetryAt) throw new HttpError(503, 'Fleetx fuel refresh is cooling down after a rate limit. Saved reports remain available.');
       const allowed = new Set([
