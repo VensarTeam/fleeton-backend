@@ -6,6 +6,8 @@ import { sendSession } from './auth.controller';
 import { AuthError } from './login-otp.service';
 import { beginConnect, callbackConnect, completeConnect, connectCall, connectSettings, mappedConnectUser } from './connect.service';
 import { createLoginLimiter } from './auth.routes';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { getMssqlPool } from '../../core/database/mssql.connection';
 
 const router = Router();
 const cookieName = () => process.env.NODE_ENV === 'production' ? '__Host-fleeton_connect_flow' : 'fleeton_connect_flow';
@@ -24,6 +26,20 @@ const safe = (handler: RequestHandler): RequestHandler => async (req, res, next)
   }
 };
 router.use(createLoginLimiter());
+router.post('/readiness', safe(async (req, res) => {
+  const settings = connectSettings();
+  const secret = req.headers['x-project-secret'];
+  const hash = (value: string) => createHash('sha256').update(value).digest();
+  if (typeof secret !== 'string' || !timingSafeEqual(hash(secret), hash(settings.secret)))
+    throw new AuthError(401, 'Invalid project credentials.');
+  const pool = await getMssqlPool();
+  await pool.request().query('SELECT TOP (0) ConnectUserID, UserID FROM App.FleetOnConnectIdentities; SELECT TOP (0) TokenHash,State,Verifier,ExpiresAt,ConnectUserID,ProjectSessionID,ParentExpiresAt FROM App.FleetOnConnectFlows;');
+  const database = await pool.request().query('SELECT DB_NAME() AS name, (SELECT COUNT(*) FROM App.FleetOnConnectIdentities) AS linkedAccounts;');
+  res.json({ ready: true, database: database.recordset[0].name, linkedAccounts: database.recordset[0].linkedAccounts, settings: {
+    CONNECT_API_URL: settings.api, CONNECT_PROJECT_KEY: settings.projectKey,
+    CONNECT_FRONTEND_URL: settings.frontend, CONNECT_CALLBACK_URL: settings.callback,
+  } });
+}));
 router.get('/start', safe(async (_req, res) => {
   const flow = await beginConnect();
   res.cookie(cookieName(), flow.browserToken, { ...cookieOptions(), maxAge: 300000 });

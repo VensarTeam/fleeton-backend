@@ -4,6 +4,25 @@ Fleeton supports `/connect/start` and `/connect/complete` on its frontend. Passw
 
 ## Setup
 
+The workspace includes an operator provisioning command in `vensar-connect-backend/scripts/setup-fleeton.cjs`. Run it from that project:
+
+```powershell
+node scripts/setup-fleeton.cjs
+node scripts/setup-fleeton.cjs --apply
+```
+
+The first command is a read-only plan. The second applies Fleeton's SQL schema, verifies both email and mobile for the three approved accounts (Mayur, Surendra and Ritesh), adds their mappings and Connect grants, registers the exact callback, and saves the project secret in Fleeton's ignored `.env.local`. It preserves a matching existing secret and rejects conflicting registrations or mappings. It does not enable the project launch URL.
+
+Deploy the backend configuration from `.env.local` through the server's environment management and restart the Fleeton backend. Deploy the updated Fleeton frontend proxy and Connect frontend (`vensar-connect/dist`) as well. Never commit the environment file. Then run:
+
+```powershell
+node scripts/setup-fleeton.cjs --activate
+```
+
+Activation calls `POST https://fleeton.vensar.in/api/v1/connect/readiness` using the project secret and checks the database name and public settings against the registered client before setting the Connect launch URL. Until the live server passes this check, the project remains unavailable for launch. Its Go live control then follows Connect's database status; FleetTrack is no longer hard-coded as in progress.
+
+The readiness endpoint is operator-only and returns no secrets. Its `X-Project-Secret` header must reach the backend through the same-origin proxy.
+
 1. Run `database/connect-sso.sql` against Fleeton's SQL Server database.
 2. Configure the backend values below. Keep the project secret on the backend only. The API URL must include Connect's API prefix, matching the other project integrations.
 
