@@ -9,7 +9,7 @@ export const requireWebUser: RequestHandler = (req, res, next) => {
   try {
     const payload = jwt.verify(match[1], getWebAuthConfig().secret, { algorithms: ['HS256'], issuer: 'fleeton', audience: 'fleeton-web' });
     if (typeof payload === 'string' || typeof payload.userId !== 'string' || payload.sub !== payload.userId ||
-        !/^[A-Za-z0-9_-]{1,6}$/.test(payload.userId)) throw new Error('Invalid user');
+        !/^[A-Za-z0-9_-]{1,6}$/.test(payload.userId) || !Number.isSafeInteger(payload.exp)) throw new Error('Invalid user');
     res.locals.userId = payload.userId;
     res.locals.sessionEnd = payload.sessionEnd;
     res.locals.renewalHash = payload.renewalHash;
