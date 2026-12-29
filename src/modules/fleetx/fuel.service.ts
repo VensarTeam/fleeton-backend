@@ -15,6 +15,10 @@ type Engine = {
   getFuelConsumption(range: Range, request: SourceRequest): Promise<unknown>;
 };
 const engine: Engine = require('./fuel/fleetxFuelReports.js');
+const { odometerBounds, getDailyOdometerReport } = require('./fuel/dailyOdometer.js') as {
+  odometerBounds(range: {start:number;end:number},vehicle:string,rows:unknown[]):unknown[];
+  getDailyOdometerReport(range:Range,vehicle:string,request:SourceRequest,onDay?:(day:{vehicle:string;date:string;odometer:number|null;time:number|null})=>void):Promise<unknown>;
+};
 const { sensorBounds } = require('./fuel/sensorFuelConsumption.js') as {
   sensorBounds(range: { start: number; end: number }, vehicle: string, rows: unknown[]): unknown[];
 };
@@ -30,7 +34,7 @@ export function fuelQuery(input: Record<string, unknown>) {
   const range = engine.fuelReportRange(String(input.from ?? ''), String(input.to ?? ''));
   if (!range) throw new HttpError(400, 'Select a valid fuel date range of up to 31 days.');
   const view = String(input.view || 'summary');
-  if (!['summary', 'vehicles', 'analytics', 'consumption', 'utilization', 'vehicle-day'].includes(view)) {
+  if (!['summary', 'vehicles', 'analytics', 'consumption', 'utilization', 'vehicle-day', 'odometer'].includes(view)) {
     throw new HttpError(400, 'Unsupported fuel report view.');
   }
   const query: Record<string, string> = { from: String(range.start), to: String(range.end), view };
@@ -38,11 +42,12 @@ export function fuelQuery(input: Record<string, unknown>) {
     query.vehiclesOnly = input.vehiclesOnly === '1' ? '1' : '0';
     query.consumption = input.consumption === '0' ? '0' : '1';
   }
-  if (view === 'vehicle-day') {
+  if (view === 'vehicle-day' || view === 'odometer') {
     if (typeof input.vehicleNumber !== 'string' || !input.vehicleNumber.trim() || input.vehicleNumber.length > 100) {
       throw new HttpError(400, 'Choose a vehicle for the daily report.');
     }
     query.vehicleNumber = input.vehicleNumber.trim();
+    if (view === 'odometer') query.projection = 'daily-odometer-v2';
   }
   return { query, range, key: fuelKey('/fuel-report', query) };
 }
@@ -52,16 +57,19 @@ export function createFuelService(client = createFleetxClient(), repository = fu
   const failures = new Map<string, { retryAt: number; message: string }>();
   // Bound account-wide upstream traffic; identical views share a promise.
   let queue: Promise<unknown> = Promise.resolve();
+  let odometerQueue: Promise<unknown> = Promise.resolve();
+  const odometerProgress = new Map<string, {vehicle:string;date:string;odometer:number|null;time:number|null}[]>();
   let historyQueue: Promise<unknown> = Promise.resolve();
   let sourceQueue: Promise<unknown> = Promise.resolve();
   const ttl = (end: number) => end >= now() - 86_400_000 ? 60_000 : 86_400_000;
   const fresh = (row: FuelSnapshot | undefined, end: number) => !!row && now() - row.savedAt.getTime() < ttl(end);
   const freshReport = (row: FuelSnapshot | undefined, range: Range) => !!row && now() - row.savedAt.getTime() < fuelReportTtl(range.start, range.end, now());
-  function sourceRequest(profile: 'fuel' | 'history' = 'fuel', onSource?: (savedAt: Date, fallback: boolean) => void): SourceRequest {
+  function sourceRequest(profile: 'fuel' | 'history' | 'odometer' = 'fuel', onSource?: (savedAt: Date, fallback: boolean) => void): SourceRequest {
     return (path, { params }) => {
       const job = sourceQueue.catch(() => undefined).then(async () => {
-        const compact = profile === 'fuel' && path === '/api/v1/tp/vehicles/raw-data';
-        const storedQuery = compact ? { ...params, projection: 'daily-fuel-bounds-v1' } : params;
+        const compact = profile !== 'history' && path === '/api/v1/tp/vehicles/raw-data';
+        const project = profile === 'odometer' ? odometerBounds : sensorBounds;
+        const storedQuery = compact ? { ...params, projection: profile === 'odometer' ? 'daily-odometer-v2' : 'daily-fuel-bounds-v1' } : params;
         const key = fuelKey(path, storedQuery);
         let stored = await repository.read('source', key);
         const end = typeof params.to === 'number' ? params.to : now();
@@ -72,7 +80,7 @@ export function createFuelService(client = createFleetxClient(), repository = fu
           if (legacy && Array.isArray(legacy.payload)) {
             await repository.save({ kind: 'source', key, path, query: storedQuery,
               start: Number(params.from), end: Number(params.to), savedAt: legacy.savedAt,
-              payload: sensorBounds({ start: Number(params.from), end: Number(params.to) }, String(params.vehicleNumber), legacy.payload) });
+              payload: project({ start: Number(params.from), end: Number(params.to) }, String(params.vehicleNumber), legacy.payload) });
             stored = await repository.read('source', key);
           }
         }
@@ -80,11 +88,11 @@ export function createFuelService(client = createFleetxClient(), repository = fu
         let upstream: unknown;
         try { upstream = await client.get(path, params); }
         catch (error) {
-          if (stored && profile === 'fuel') return use(stored, true);
+          if (stored && profile !== 'history') return use(stored, true);
           throw error;
         }
         if (compact && !Array.isArray(upstream)) throw new HttpError(502, 'Invalid fuel sensor response.');
-        const payload = compact ? sensorBounds({ start: Number(params.from), end: Number(params.to) }, String(params.vehicleNumber), upstream as unknown[]) : upstream;
+        const payload = compact ? project({ start: Number(params.from), end: Number(params.to) }, String(params.vehicleNumber), upstream as unknown[]) : upstream;
         await repository.save({ kind: 'source', key, path, query: storedQuery, payload,
           start: typeof params.from === 'number' ? params.from : undefined, end: typeof params.to === 'number' ? params.to : undefined });
         const saved = await repository.read('source', key);
@@ -101,7 +109,7 @@ export function createFuelService(client = createFleetxClient(), repository = fu
     const existing = running.get(key);
     if (existing) return existing;
     if (running.size >= 40) throw new HttpError(429, 'Too many fuel reports are being prepared. Retry shortly.');
-    const job = queue.catch(() => undefined).then(async () => {
+    const job = (query.view === 'odometer' ? odometerQueue : queue).catch(() => undefined).then(async () => {
       const current = await repository.read('report', key);
       if (freshReport(current, range)) return current!;
       if (query.view === 'summary' || query.view === 'consumption') {
@@ -126,14 +134,20 @@ export function createFuelService(client = createFleetxClient(), repository = fu
       }
       let failed = false;
       let sourceTime = now();
-      const storedRequest = sourceRequest('fuel', (savedAt, fallback) => { if (fallback) sourceTime = Math.min(sourceTime, savedAt.getTime()); });
+      const storedRequest = sourceRequest(query.view === 'odometer' ? 'odometer' : 'fuel', (savedAt, fallback) => { if (fallback) sourceTime = Math.min(sourceTime, savedAt.getTime()); });
       const request: SourceRequest = async (path, options) => {
         try {
           return await storedRequest(path, options);
         } catch (error) { failed = true; throw error; }
       };
       let payload: unknown;
-      if (query.view === 'analytics' || query.view === 'vehicle-day') {
+      if (query.view === 'odometer') {
+        payload = await getDailyOdometerReport(range,query.vehicleNumber,request,day=>{
+          const days=odometerProgress.get(key)??[];
+          odometerProgress.set(key,[...days.filter(row=>row.date!==day.date),day].sort((a,b)=>a.date.localeCompare(b.date)));
+          if(odometerProgress.size>100)odometerProgress.delete(odometerProgress.keys().next().value!);
+        });
+      } else if (query.view === 'analytics' || query.view === 'vehicle-day') {
         const analytics = await engine.getFuelAnalytics(range, request, query.view === 'vehicle-day' || query.vehiclesOnly === '1', query.consumption !== '0');
         if (!analytics.vehicles || (query.view === 'analytics' && query.vehiclesOnly !== '1' && !analytics.days)) {
           throw new HttpError(502, 'Fleetx returned incomplete fuel analytics.');
@@ -161,7 +175,8 @@ export function createFuelService(client = createFleetxClient(), repository = fu
       return saved;
     }).finally(() => running.delete(key));
     running.set(key, job);
-    queue = job;
+    if(query.view === 'odometer') odometerQueue = job;
+    else queue = job;
     return job;
   }
 
@@ -170,8 +185,9 @@ export function createFuelService(client = createFleetxClient(), repository = fu
     const failure = failures.get(key);
     if (failure && failure.retryAt > now()) return failure;
     if (!running.has(key)) {
-      void sync(input).then(() => failures.delete(key)).catch(() => {
-        failures.set(key, { retryAt: now() + 30_000, message: 'Fuel data is temporarily unavailable. Retrying automatically.' });
+      void sync(input).then(() => {failures.delete(key);odometerProgress.delete(key);}).catch((error:unknown) => {
+        const detail=error instanceof HttpError?error.message:'Fuel data is temporarily unavailable.';
+        failures.set(key, { retryAt: now() + 30_000, message: detail+' Retrying automatically.' });
         if (failures.size > 100) failures.delete(failures.keys().next().value!);
       });
     }
@@ -179,6 +195,7 @@ export function createFuelService(client = createFleetxClient(), repository = fu
   }
 
   function pendingPayload(view: string): object {
+    if (view === 'odometer') return { days: null };
     if (view === 'vehicles') return { readings: [], purchases: [] };
     if (view === 'analytics') return { vehicles: null, days: null };
     if (view === 'consumption') return { litres: null };
@@ -250,7 +267,9 @@ export function createFuelService(client = createFleetxClient(), repository = fu
       }
       // A page read must never wait behind upstream history downloads.
       const failure = prepare(input);
-      return { payload: pendingPayload(query.view), savedAt: null, stale: true, pending: true,
+      const days=query.view==='odometer'?odometerProgress.get(key)??[]:undefined;
+      return { payload: days?{days}:pendingPayload(query.view), savedAt: null, stale: true, pending: true,
+        ...(days?{coveredDays:days.length,totalDays:1+Math.round((Date.parse(range.to)-Date.parse(range.from))/86400000)}:{}),
         message: failure?.message, retryAfter: failure ? Math.max(1, Math.ceil((failure.retryAt - now()) / 1000)) : 3 };
     },
     async refreshRecent() {
