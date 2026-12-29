@@ -67,7 +67,8 @@ export function createFleetxRouter(service = fleetxService, authenticate: Reques
     if (pending) res.setHeader('Retry-After', String(result.retryAfter));
     res.status(pending ? 202 : 200).json({ ...(result.payload as object), _storage: {
       source: 'database', savedAt: result.savedAt?.toISOString() ?? null, stale: result.stale,
-      ...(pending ? { pending: true, message: result.message, retryAfter: result.retryAfter } : {}),
+      ...(pending ? { pending: true, message: result.message, retryAfter: result.retryAfter,
+        ...('coveredDays' in result ? {coveredDays:result.coveredDays,totalDays:result.totalDays} : {}) } : {}),
     } });
   });
   router.post('/sync/fuel', authenticate, async (req, res) => {

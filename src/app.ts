@@ -85,8 +85,8 @@ const openApiSpec = {
         description: 'Reads saved reports without waiting for Fleetx. Today, last 7 days and last 30 days are prepared automatically at startup and maintained by the scheduler. Today refreshes every minute; multi-day recent reports every five minutes. Historical source data is reusable for 24 hours. Missing ranges return HTTP 202 with _storage.pending=true and retryAfter while preparing in the background. Saved stale reports return immediately. _storage includes source, savedAt (UTC ISO or null), and stale. Range boundaries use IST. Saved source data can rebuild a missing report during upstream failures while retaining its older timestamp.',
         parameters: [
           ...['from', 'to'].map(name => ({ name, in: 'query', required: true, schema: { type: 'string' }, description: 'YYYY-MM-DD or epoch milliseconds; maximum 31 days.' })),
-          { name: 'view', in: 'query', schema: { type: 'string', enum: ['summary', 'vehicles', 'analytics', 'consumption', 'utilization', 'vehicle-day'] } },
-          { name: 'vehicleNumber', in: 'query', schema: { type: 'string' }, description: 'Required for vehicle-day.' },
+          { name: 'view', in: 'query', schema: { type: 'string', enum: ['summary', 'vehicles', 'analytics', 'consumption', 'utilization', 'vehicle-day', 'odometer'] } },
+          { name: 'vehicleNumber', in: 'query', schema: { type: 'string' }, description: 'Required for vehicle-day and odometer.' },
           ...['vehiclesOnly', 'consumption'].map(name => ({ name, in: 'query', schema: { type: 'string', enum: ['0', '1'] } })),
         ],
         responses: { '200': { description: 'Saved report with storage freshness metadata.' }, '202': { description: 'Preparing in background. Pending values are unavailable, not zero. Retry-After and _storage.retryAfter indicate polling interval.' }, '400': { description: 'Invalid range or view.' }, '401': { description: 'Sign in required.' }, '503': { description: 'Storage unavailable.' } },
