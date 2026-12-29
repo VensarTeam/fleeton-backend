@@ -308,6 +308,13 @@ const openApiSpec = {
     '/api/v1/assets/documents': {
       get: { summary: 'List active uploaded files across assets', security: [{ bearerAuth: [] }], description: 'Returns authenticated document metadata joined on the complete asset identity, with registration, vehicleName and project for the document directory. File bytes and signed links are not returned.', responses: { '200': { description: 'success and documents array, newest first.' }, '401': { description: 'Sign in required.' } } },
     },
+    '/api/v1/assets/photos': {
+      get: { summary: 'List shared asset photo slots', security: [{ bearerAuth: [] }], description: 'Returns photo metadata keyed by Accnt, Subcode and MjCode, newest document ID first. Includes inactive slots to prevent removed photos from being resurrected by browser migration. Private object keys and signed URLs are not included. Use the authenticated document download endpoint for short-lived links.', responses: { '200': { description: 'success and photos array.' }, '401': { description: 'Sign in required.' } } },
+    },
+    '/api/v1/assets/{accnt}/{subcode}/{mjCode}/documents/{documentId}': {
+      parameters: ['accnt', 'subcode', 'mjCode', 'documentId'].map(name => ({ name, in: 'path', required: true, schema: { type: 'string' } })),
+      delete: { summary: 'Remove an asset photo from shared galleries', security: [{ bearerAuth: [] }], description: 'Soft-deactivates an ASSET_IMAGE row matched by the complete ERP asset identity. The private object is retained for recovery. Compliance documents cannot be removed through this endpoint.', responses: { '200': { description: 'Photo deactivated.' }, '401': { description: 'Sign in required.' }, '404': { description: 'Matching active asset photo not found.' } } },
+    },
     '/api/v1/assets/{accnt}/{subcode}/{mjCode}/documents': {
       parameters: ['accnt', 'subcode', 'mjCode'].map(name => ({ name, in: 'path', required: true, schema: name === 'accnt' ? { type: 'string', maxLength: 6 } : { type: 'integer', minimum: 0, maximum: 2147483647 } })),
       post: {

@@ -38,6 +38,10 @@ export function createAssetDocumentsRouter(service = assetDocumentsService, auth
   router.get('/:documentId/download', async (req, res) => {
     res.json({ success: true, ...await service.download(assetReference(req.params), documentId(req.params.documentId)) });
   });
+  router.delete('/:documentId', async (req, res) => {
+    await service.removeImage(assetReference(req.params), documentId(req.params.documentId), String(res.locals.userId));
+    res.json({ success: true });
+  });
   return router;
 }
 export default createAssetDocumentsRouter();

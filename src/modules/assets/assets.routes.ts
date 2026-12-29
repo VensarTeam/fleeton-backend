@@ -11,6 +11,7 @@ const router = Router();
 router.use('/', createAssetRoutes);
 router.get('/documents-status', getDocumentsStatus);
 router.get('/documents', requireWebUser, async (_req, res) => { res.json({ success: true, documents: await assetDocumentsService.listAll() }); });
+router.get('/photos', requireWebUser, async (_req, res) => { res.json({ success: true, photos: await assetDocumentsService.listPhotos() }); });
 router.use('/:accnt/:subcode/:mjCode/documents', assetDocumentRoutes);
 router.get('/', getAssets);
 

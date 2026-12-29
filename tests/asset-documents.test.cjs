@@ -174,3 +174,27 @@ test('repository writes parameterized asset metadata and preserves bigint docume
  assert.match(sqlText, /MjCode=@MjCode/);
  assert.match(sqlText, /CONVERT\(varchar\(20\), INSERTED\.DocumentId\)/);
 });
+
+test('shared photo removal requires authentication and cannot remove compliance documents', async t => {
+ const deps=dependencies(); const removed=[];
+ deps.repository.deactivateImage=async (...args)=>removed.push(args);
+ deps.repository.find=async (ref,id)=>JSON.stringify(ref)===JSON.stringify(reference)&&id==='8'?{...reference,...metadata,documentId:'8',fileName:'photo.png'}:id==='9'?{...metadata,documentType:'INSURANCE'}:undefined;
+ const {token,url}=await start(t,deps.service);
+ assert.equal((await fetch(url+'/8',{method:'DELETE'})).status,401);
+ assert.equal((await fetch(url+'/9',{method:'DELETE',headers:{Authorization:'Bearer '+token}})).status,404);
+ assert.equal((await fetch(url+'/8',{method:'DELETE',headers:{Authorization:'Bearer '+token}})).status,200);
+ assert.deepEqual(removed,[[reference,'8','USR001']]);
+ assert.equal(deps.calls.remove.length,0);
+});
+
+test('photo soft-removal SQL is parameterized and scoped to the complete asset identity',async t=>{
+ const database=require('../src/core/database/mssql.connection');
+ const {assetDocumentsRepository}=require('../src/modules/assets/asset-documents.repository');
+ const bindings=new Map();let sqlText='';
+ t.mock.method(database,'getMssqlPool',async()=>({request:()=>({input(name,type,value){bindings.set(name,value);return this},async query(text){sqlText=text;return {recordset:[]}}})}));
+ await assetDocumentsRepository.deactivateImage(reference,'9007199254740993','USR001');
+ for(const [name,value] of [['Accnt','LMV'],['Subcode',54],['MjCode',100],['DocumentId','9007199254740993'],['UserId','USR001']])assert.equal(bindings.get(name),value);
+ assert.match(sqlText,/Accnt=@Accnt AND Subcode=@Subcode AND MjCode=@MjCode/);
+ assert.match(sqlText,/DocumentType='ASSET_IMAGE'/);
+ assert.match(sqlText,/IsActive=0/);
+});
