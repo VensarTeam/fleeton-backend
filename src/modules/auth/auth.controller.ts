@@ -104,7 +104,7 @@ function digest(proof: string) {
   return createHash('sha256').update(proof).digest('hex');
 }
 
-function sendSession(res: Response, result: Awaited<ReturnType<typeof completeWebLogin>>) {
+export function sendSession(res: Response, result: Awaited<ReturnType<typeof completeWebLogin>>) {
   res.json({
     success: true,
     message: 'Login successful.',

@@ -24,22 +24,25 @@ function parseDieselPrices(html) {
   }
   return prices
 }
-async function dieselPrice(date,location,fetcher=fetch) {
+async function fuelPrice(date,location,fuel='diesel',fetcher=fetch) {
+  if(!['diesel','petrol'].includes(fuel))return null
   const city=priceCity(location)
   if(!city||!/^\d{4}-\d{2}-\d{2}$/.test(date))return null
-  const source='https://www.hindustantimes.com/fuel-prices/diesel-city-'+city
-  let entry=cache.get(city)
+  const source='https://www.hindustantimes.com/fuel-prices/'+fuel+'-city-'+city
+  const key=fuel+':'+city
+  let entry=cache.get(key)
   if(!entry||entry.expires<Date.now()) {
     const promise=(async()=>{
       const response=await fetcher(source,{signal:AbortSignal.timeout(12000),headers:{Accept:'text/html'}})
       if(!response.ok)throw new Error('Price source unavailable')
       return parseDieselPrices(await response.text())
-    })().catch(error=>{cache.delete(city);throw error})
-    entry={promise,expires:Date.now()+21600000};cache.set(city,entry)
+    })().catch(error=>{cache.delete(key);throw error})
+    entry={promise,expires:Date.now()+21600000};cache.set(key,entry)
     if(cache.size>250)cache.delete(cache.keys().next().value)
   }
   const rate=(await entry.promise).get(date)
   return rate==null?null:{date,city:city.replaceAll('-',' '),rate,source}
 }
 
-module.exports = { priceCity, parseDieselPrices, dieselPrice };
+const dieselPrice=(date,location,fetcher=fetch)=>fuelPrice(date,location,'diesel',fetcher)
+module.exports = { priceCity, parseDieselPrices, dieselPrice, fuelPrice };

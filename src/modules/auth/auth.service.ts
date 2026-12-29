@@ -4,6 +4,7 @@ import { compare } from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { getWebAuthConfig } from '../../config';
 import { getMssqlPool } from '../../core/database/mssql.connection';
+import type { ConnectIdentity } from './connect.service';
 
 export type LoginInput = { mobileNumber: string; password: string };
 export type LoginResult = {
@@ -81,7 +82,7 @@ export function nextMidnightIST(seconds: number) {
 }
 
 /** Re-read profile and active status after OTP before issuing a token. */
-export async function completeWebLogin(userId: string, email: string, renewalHash?: string, deadline?: number): Promise<LoginResult & { token?: string; expiresIn?: number; expiresAt?: number; sessionEndsAt?: number }> {
+export async function completeWebLogin(userId: string, email: string, renewalHash?: string, deadline?: number, connectIdentity?: ConnectIdentity): Promise<LoginResult & { token?: string; expiresIn?: number; expiresAt?: number; sessionEndsAt?: number }> {
   const pool = await getMssqlPool();
   const result = await pool.request().input('UserID', sql.VarChar(6), userId).query<LoginResult>(`
     SELECT U.UserID, U.EmpID, COALESCE(E.FirstName, U.UserName) AS UserName, U.UserMobile, U.UserOffMailId,
@@ -97,7 +98,7 @@ export async function completeWebLogin(userId: string, email: string, renewalHas
     WHERE U.UserID = @UserID AND U.UserActive = 1
   `);
   const user = result.recordset[0];
-  if (!user?.UserID || user.UserOffMailId?.trim().toLowerCase() !== email.toLowerCase()) {
+  if (!user?.UserID || (!connectIdentity && user.UserOffMailId?.trim().toLowerCase() !== email.toLowerCase())) {
     return { IsSuccess: false, Message: 'User account changed. Please log in again.' };
   }
   const { secret } = getWebAuthConfig();
@@ -105,7 +106,8 @@ export async function completeWebLogin(userId: string, email: string, renewalHas
   const sessionEnd = Math.min(deadline ?? Infinity, nextMidnightIST(iat));
   const expiresIn = sessionEnd - iat;
   if (expiresIn <= 0) return { IsSuccess: false, Message: 'Session expired.' };
-  const token = jwt.sign({ userId, renewalHash, iat, sessionEnd, roleId: user.RoleId ?? null }, secret,
+  const token = jwt.sign({ userId, renewalHash, iat, sessionEnd, roleId: user.RoleId ?? null,
+    ...(connectIdentity && { connect: true, connectIdentity }) }, secret,
     { algorithm: 'HS256', subject: userId, issuer: 'fleeton', audience: 'fleeton-web', expiresIn });
   return { ...user, IsSuccess: true, Message: 'Login successful.', token, expiresIn, expiresAt: (iat + expiresIn) * 1000, sessionEndsAt: sessionEnd * 1000 };
 }

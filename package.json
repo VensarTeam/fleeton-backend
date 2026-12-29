@@ -18,7 +18,7 @@
     "test:dashboard": "node --require ts-node/register --test --test-isolation=none tests/dashboard.test.cjs",
     "test:locations": "node --require ts-node/register --test --test-isolation=none tests/locations.test.cjs",
     "test:documents": "node --require ts-node/register --test --test-isolation=none tests/documents-status.test.cjs",
-    "test:auth": "node --require ts-node/register --test --test-isolation=none tests/auth.test.cjs tests/web-otp.test.cjs",
+    "test:auth": "node --require ts-node/register --test --test-isolation=none tests/auth.test.cjs tests/web-otp.test.cjs tests/connect.test.cjs",
     "dev": "node --watch --require ts-node/register src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js"

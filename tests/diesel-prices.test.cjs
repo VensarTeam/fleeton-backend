@@ -27,3 +27,20 @@ test('current and historical dates are parsed from the production price source f
  assert.equal(source.parseDieselPrices(html).get('2026-12-29'),103.82);
  assert.equal(source.parseDieselPrices(html).get('2026-12-28'),103.82);
 });
+
+test('petrol uses its own source and persisted rate without mixing diesel prices',async()=>{
+ const stored=new Map(),fuels=[];
+ const repo={read:async(_,key)=>stored.get(key),save:async row=>stored.set(row.key,{payload:row.payload,savedAt:new Date()})};
+ const service=createDieselPricesService({reverseAddresses:async()=>[]},repo,async(date,location,fuel)=>{
+   fuels.push(fuel);return {date,city:'khammam',rate:fuel==='petrol'?110:100,source:'fixture'};
+ });
+ const queries=['diesel','petrol'].map((fuel,id)=>({id,fuel,date:'2026-12-29',location:'Khammam, Telangana'}));
+ const first=await service.prices({queries});
+ assert.deepEqual(first.prices.map(row=>row.price.rate),[100,110]);
+ await service.prices({queries});assert.deepEqual(fuels.sort(),['diesel','petrol']);
+ assert.throws(()=>priceQueries({queries:[{...queries[0],fuel:'kerosene'}]}));
+ const urls=[];
+ const fetcher=async url=>{urls.push(url);return {ok:true,text:async()=>'<tr><td>2026-12-29</td><td>₹110</td></tr>'}};
+ await source.fuelPrice('2026-12-29','Test District, Telangana','petrol',fetcher);
+ assert.match(urls[0],/petrol-city-test/);
+});
