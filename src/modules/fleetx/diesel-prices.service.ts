@@ -25,7 +25,8 @@ export function createDieselPricesService(client:Pick<ReturnType<typeof createFl
     }
     if(missing.size){
       const entries=[...missing];
-      const result=await client.reverseAddresses(entries.map(([,point])=>point));
+      // A geocoding outage must not discard prices for fills with known districts.
+      const result=await client.reverseAddresses(entries.map(([,point])=>point)).catch(()=>[]);
       if(Array.isArray(result))for(const row of result){const entry=entries.find(([,p])=>p.id===String(row.id));if(entry&&typeof row.address==='string'&&row.address.trim())addressCache.set(entry[0],{address:row.address,expires:Date.now()+86400000});}
       while(addressCache.size>5000)addressCache.delete(addressCache.keys().next().value!);
     }
