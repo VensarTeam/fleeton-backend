@@ -1,5 +1,6 @@
 import sql from 'mssql';
 import { getMssqlPool } from '../../core/database/mssql.connection';
+import { attachReportErpIdentity, reportErpIdentities } from './erp-identity';
 
 export type FuelSnapshot = { payload: unknown; savedAt: Date };
 export type FuelSave = {
@@ -38,6 +39,6 @@ export const fuelRepository = {
     if (!result.recordset[0]) return [];
     const vehicles: unknown = JSON.parse(result.recordset[0].ResponseJson);
     if (!Array.isArray(vehicles)) throw new Error('Invalid saved live snapshot.');
-    return vehicles;
+    return attachReportErpIdentity(vehicles, await reportErpIdentities(await getMssqlPool()));
   },
 };

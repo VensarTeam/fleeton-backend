@@ -1,5 +1,23 @@
 # Fleetx live ingestion
 
+## Link Fleetx to existing ERP assets
+
+`POST /api/v1/assets/{accnt}/{subcode}/{mjCode}/fleetx-link` accepts JSON `{ "vehicleId": "3311128" }` with the normal web bearer token. It saves an explicit mapping in `dbo.Machiney_FleetX_AssetMapping`, using the authenticated user as CreatedBy. Both records must already exist. No upstream Fleetx request or ERP asset creation occurs.
+
+The Assets page exposes this through a Fleetx-only vehicle's quick view: **Link to ERP asset**, search/select the existing asset, then **Confirm link**. It reloads the directory after saving. Explicit mappings supply the ERP GPS badge and suppress the separate Fleetx-only row even when registrations differ.
+
+Serializable transactions, locked ERP identity lookup and existing unique mapping constraints prevent conflicting links. Existing automatic registration matches are also protected. Repeating the same mapping is safe; replacing an existing mapping requires a separate reviewed correction rather than this endpoint. An uncertain SQL commit returns 503 and instructs the caller to refresh before retrying.
+
+Confirmed Location 22 mappings applied for this task: TR8237 → LCV/48 (major code 2), TR1616 → VDP/116 (major code 2), EX103 → MEX/76 (major code 5). These initial requested mappings were applied through the repository with the audit actor CODEX. Later UI operations use the signed-in user's ID.
+
+## Deployment
+
+### ERP identities in Fuel Monitoring and Trip Management
+
+The saved `fuel-live` and `trip-vehicles` responses include an `erpAsset` object for explicitly linked vehicles: account, subcode, major code, asset name, registration, machine serial number, project and location ID. Identities are joined from the current ERP master on each read; saved Fleetx fuel/trip/GPS source identifiers are preserved.
+
+Report selectors, fuel tables, event graphs, trip comparison, playback labels and report exports use the ERP identity. Project matching prefers the explicit Fleetx vehicle ID over registration similarity. Missing registration is not filled with a serial number: the serial is labelled separately in the UI, with the ERP asset code as a final fallback. No fuel/trip history needs to be rewritten or downloaded again to apply a link.
+
 Deploy to the database configured by the backend, using SSMS or sqlcmd (the files contain GO batch separators):
 
 1. Run `fleetx-tables.sql`. Creates the nine supplied tables under dbo when absent; it does not alter existing tables.

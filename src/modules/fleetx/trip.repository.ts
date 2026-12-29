@@ -1,6 +1,7 @@
 import sql from 'mssql';
 import { getMssqlPool } from '../../core/database/mssql.connection';
 import type { SavedTrip, TripCoverage, TripRange, TripVehicle } from './trip.data';
+import { reportErpIdentities } from './erp-identity';
 
 export type TripRow = Omit<SavedTrip, 'raw'>;
 export const tripRepository = {
@@ -9,7 +10,8 @@ export const tripRepository = {
       SELECT CONVERT(varchar(20),VehicleId) AS id,VehicleNumber AS vehicleNumber,
         LicensePlate AS licensePlate,VehicleName AS name FROM dbo.Machiney_FleetX_Vehicle
       WHERE NULLIF(LTRIM(RTRIM(VehicleNumber)),'') IS NOT NULL ORDER BY VehicleNumber`);
-    return result.recordset;
+    const identities = await reportErpIdentities(await getMssqlPool());
+    return result.recordset.map(vehicle => ({ ...vehicle, erpAsset: identities.get(vehicle.id) ?? null }));
   },
   async coverage(vehicleId: string, range: TripRange): Promise<TripCoverage[]> {
     const result = await (await getMssqlPool()).request().input('VehicleId', sql.VarChar(20), vehicleId)

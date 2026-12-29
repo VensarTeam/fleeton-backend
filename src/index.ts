@@ -9,6 +9,8 @@ import { startFleetxTripSync } from './modules/fleetx/trip.scheduler';
 import { tripService } from './modules/fleetx/trip.service';
 import { tripRouteService } from './modules/fleetx/trip-route.service';
 import { startFleetxTripRouteSync } from './modules/fleetx/trip-route.scheduler';
+import { fuelEventService } from './modules/fleetx/fuel-event.service';
+import { startFleetxFuelEventSync } from './modules/fleetx/fuel-event.scheduler';
 
 async function startServer(): Promise<void> {
   const port = getHttpPort();
@@ -21,13 +23,14 @@ async function startServer(): Promise<void> {
   const fuelSync = startFleetxFuelSync();
   const tripSync = startFleetxTripSync();
   const routeSync = startFleetxTripRouteSync();
+  const eventSync = startFleetxFuelEventSync();
 
   const shutdown = () => {
     process.removeListener('SIGINT', shutdown);
     process.removeListener('SIGTERM', shutdown);
-    const syncStopped = Promise.all([fleetxSync.stop(), fuelSync.stop(), tripSync.stop(), routeSync.stop()]);
+    const syncStopped = Promise.all([fleetxSync.stop(), fuelSync.stop(), tripSync.stop(), routeSync.stop(), eventSync.stop()]);
     server.close(() => {
-      syncStopped.then(() => Promise.all([fuelService.drain(), tripService.drain(), tripRouteService.drain()])).then(() => closeMssqlPool()).catch((error: unknown) => {
+      syncStopped.then(() => Promise.all([fuelService.drain(), tripService.drain(), tripRouteService.drain(), fuelEventService.drain()])).then(() => closeMssqlPool()).catch((error: unknown) => {
         console.error('Failed to close the SQL Server pool:', error);
         process.exitCode = 1;
       });

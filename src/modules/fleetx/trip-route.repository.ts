@@ -1,12 +1,31 @@
 import sql from 'mssql';
+import {gunzip} from 'node:zlib';
+import {promisify} from 'node:util';
 import { getMssqlPool } from '../../core/database/mssql.connection';
 import { tripRepository } from './trip.repository';
 import type { TripRange } from './trip.data';
 
 export type RoutePoint = { time: number; lat: number; lng: number; [key: string]: unknown };
 export type RouteDay = { day: string; savedAt: Date; points: RoutePoint[] };
+const decompress=promisify(gunzip);
 export const tripRouteRepository = {
   vehicles: tripRepository.vehicles,
+  async readCompressed(vehicleId:string,range:TripRange):Promise<RouteDay[]> {
+    const result=await(await getMssqlPool()).request().input('VehicleId',sql.VarChar(20),vehicleId)
+      .input('From',sql.VarChar(10),range.from).input('To',sql.VarChar(10),range.to)
+      .query<{day:string;savedAt:Date;blob:Buffer}>(`SELECT CONVERT(varchar(10),RouteDay,23) day,SavedAtUtc savedAt,
+        COMPRESS(PointsJson) blob FROM dbo.Machiney_FleetX_TripRouteDay WHERE VehicleId=CONVERT(bigint,@VehicleId)
+        AND RouteDay BETWEEN CONVERT(date,@From) AND CONVERT(date,@To) ORDER BY RouteDay`);
+    const days:RouteDay[]=[];
+    for(const row of result.recordset) {
+      // SQL nvarchar is UTF-16LE. Compress over the database connection, then
+      // filter exact timestamps in the service. This avoids transferring tens
+      // of MB of uncompressed telemetry for multi-day fuel graphs.
+      const json=await decompress(row.blob,{maxOutputLength:64*1024*1024});
+      days.push({day:row.day,savedAt:row.savedAt,points:JSON.parse(json.toString('utf16le'))});
+    }
+    return days;
+  },
   async coverage(vehicleId: string, range: TripRange) {
     const result = await (await getMssqlPool()).request().input('VehicleId', sql.VarChar(20), vehicleId)
       .input('From', sql.VarChar(10), range.from).input('To', sql.VarChar(10), range.to)

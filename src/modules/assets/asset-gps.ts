@@ -67,7 +67,7 @@ export function attachFleetxGps<T extends ErpAssetIdentity>(assets: T[], install
   });
 }
 
-export async function getFleetxInstallations(pool: sql.ConnectionPool): Promise<GpsInstallation[]> {
+export async function getFleetxInstallations(pool: Pick<sql.ConnectionPool, 'request'>): Promise<GpsInstallation[]> {
   const result = await pool.request().query<GpsInstallation>(`
     SELECT CONVERT(VARCHAR(20), vehicle.VehicleId) AS vehicleId,
       vehicle.VehicleNumber AS vehicleNumber, vehicle.LicensePlate AS licensePlate,

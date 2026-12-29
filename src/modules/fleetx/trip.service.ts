@@ -65,7 +65,7 @@ export function createTripService(client = createFleetxClient(), repository = tr
       return vehicles.map(vehicle => {
         const live = snapshot.find(value => value && typeof value === 'object' && String((value as Record<string, unknown>).vehicleId) === vehicle.id);
         return { ...(live as object | undefined), vehicleId: vehicle.id, vehicleNumber: vehicle.vehicleNumber,
-          licensePlate: vehicle.licensePlate, vehicleName: vehicle.name };
+          licensePlate: vehicle.licensePlate, vehicleName: vehicle.name, erpAsset: vehicle.erpAsset ?? null };
       });
     },
     async sync(input: Record<string, unknown>) {

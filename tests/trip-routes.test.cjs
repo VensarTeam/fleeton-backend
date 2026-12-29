@@ -72,3 +72,14 @@ test('GPS playback API requires authentication and returns nonblocking pending m
  const response=await fetch(url,{headers:{Authorization:'Bearer test'}});assert.equal(response.status,202);assert.equal(response.headers.get('retry-after'),'5');assert.equal((await response.json())._storage.source,'database');
  }finally{await new Promise(resolve=>server.close(resolve))}
 });
+
+test('compressed SQL GPS transport preserves Unicode addresses, nulls and every telemetry point',async t=>{
+ const {gzipSync}=require('node:zlib');const connection=require('../src/core/database/mssql.connection');
+ const {tripRouteRepository}=require('../src/modules/fleetx/trip-route.repository');
+ const points=[{time:1,lat:19,lng:73,fuel:100.25,ignition:true,address:'Saved location · भारत'},
+   {time:2,lat:19.1,lng:73.1,fuel:null,ignition:null,address:null}];
+ const request={input(){return this},async query(){return {recordset:[{day:'2026-12-20',savedAt:new Date(now),blob:gzipSync(Buffer.from(JSON.stringify(points),'utf16le'))}]}}};
+ t.mock.method(connection,'getMssqlPool',async()=>({request(){return request}}));
+ const result=await tripRouteRepository.readCompressed(vehicle.id,{from:'2026-12-20',to:'2026-12-20',start:0,end:2});
+ assert.deepEqual(result[0].points,points);
+});

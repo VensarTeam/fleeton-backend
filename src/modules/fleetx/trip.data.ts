@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from '../../core/http-error';
+import type { ErpReportAsset } from './erp-identity';
 
 export const tripDayMs = 86_400_000;
 const istOffset = 19_800_000;
-export type TripVehicle = { id: string; vehicleNumber: string; licensePlate: string | null; name: string | null };
+export type TripVehicle = { id: string; vehicleNumber: string; licensePlate: string | null; name: string | null; erpAsset?: ErpReportAsset | null };
 export type TripRange = { from: string; to: string; start: number; end: number };
 export type TripCoverage = { day: string; savedAt: Date };
 export type SavedTrip = {

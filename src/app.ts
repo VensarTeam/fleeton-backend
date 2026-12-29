@@ -42,6 +42,12 @@ const openApiSpec = {
   },
   servers: [{ url: '/' }],
   paths: {
+    '/api/v1/fleetx/fuel-trace': {
+      get: { summary:'Read saved GPS and tank readings for fuel graphs',security:[{bearerAuth:[]}],
+        description:'Reads the same indexed 30-day SQL GPS snapshots as trip playback. Returns points and _storage metadata immediately; 202/Retry-After means missing days are being prepared. No request waits for Fleetx.',
+        parameters:['vehicleNumber','from','to'].map(name=>({name,in:'query',required:true,schema:{type:'string'}})),
+        responses:{'200':{description:'Saved points and coverage metadata.'},'202':{description:'Incomplete coverage; retry automatically.'},'401':{description:'Sign in required.'}} },
+    },
     '/api/v1/fleetx/trip-route': {
       get: { summary: 'Read saved GPS points for trip playback', security: [{ bearerAuth: [] }],
         description: 'Indexed SQL daily snapshots, filtered to the exact requested timestamps. Last 30 IST days are synced automatically. Reads never wait for Fleetx. Incomplete coverage returns 202 with partial points and _storage.pending; poll using Retry-After. Missing GPS is not interpolated.',
@@ -350,6 +356,15 @@ const openApiSpec = {
         summary: 'Get a private asset document download link', security: [{ bearerAuth: [] }],
         parameters: ['accnt', 'subcode', 'mjCode', 'documentId'].map(name => ({ name, in: 'path', required: true, schema: { type: 'string' } })),
         responses: { '200': { description: 'Returns success, documentId, fileName, url and expiresIn (300 seconds). Document lookup is scoped to all three asset fields.' }, '401': { description: 'Sign in required.' }, '404': { description: 'Document not found for this asset.' }, '409': { description: 'Legacy file path is not managed by this B3 integration.' }, '502': { description: 'Download link could not be created.' } },
+      },
+    },
+    '/api/v1/assets/{accnt}/{subcode}/{mjCode}/fleetx-link': {
+      post: {
+        summary: 'Link a synced Fleetx vehicle to an existing ERP asset', security: [{ bearerAuth: [] }],
+        description: 'Saves an explicit one-to-one mapping while preserving ERP identity and documents. Existing mappings and automatic registration matches cannot be silently replaced. Repeating the identical mapping is idempotent. The linked Fleetx-only directory row is omitted on subsequent reads.',
+        parameters: ['accnt', 'subcode', 'mjCode'].map(name => ({ name, in: 'path', required: true, schema: { type: 'string' } })),
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['vehicleId'], properties: { vehicleId: { type: 'string' } } } } } },
+        responses: { '200': { description: 'Mapping saved or already exists.' }, '400': { description: 'Invalid input.' }, '401': { description: 'Sign in required.' }, '404': { description: 'Vehicle or ERP asset not found.' }, '409': { description: 'Already mapped or matched.' }, '503': { description: 'Commit outcome uncertain; refresh before retrying.' } },
       },
     },
     '/api/v1/assets': {

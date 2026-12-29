@@ -56,11 +56,12 @@ export function createTripRouteService(client = createFleetxClient(), repository
     for (const day of days) void syncDay(vehicle, day).catch(() => undefined);
   }
   return {
-    async read(input: Record<string, unknown>) {
+    async read(input: Record<string, unknown>, compressed=false) {
       const range = tripRange(input, now());
       const vehicle = await resolveVehicle(input.vehicleNumber);
       // One indexed SQL read; never await a Fleetx request on the playback path.
-      const saved = await repository.read(vehicle.id, range);
+      const saved = await (compressed && typeof repository.readCompressed==='function'
+        ? repository.readCompressed(vehicle.id,range) : repository.read(vehicle.id, range));
       const days = tripDays(range), byDay = new Map(saved.map(row => [row.day, row]));
       const missing = days.filter(day => !byDay.has(day));
       const stale = days.filter(day => !byDay.has(day) || !routeDayFresh(byDay.get(day)!, now()));

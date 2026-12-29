@@ -6,9 +6,17 @@ import { fuelService } from './fuel.service';
 import { fuelRepository } from './fuel.repository';
 import { tripService } from './trip.service';
 import { tripRouteService } from './trip-route.service';
+import { fuelEventService } from './fuel-event.service';
 
-export function createFleetxRouter(service = fleetxService, authenticate: RequestHandler = requireWebUser, listUnregistered = listUnregisteredFleetxVehicles, fuel = fuelService, trips = tripService, routes = tripRouteService) {
+export function createFleetxRouter(service = fleetxService, authenticate: RequestHandler = requireWebUser, listUnregistered = listUnregisteredFleetxVehicles, fuel = fuelService, trips = tripService, routes = tripRouteService, events = fuelEventService) {
   const router = Router();
+  router.get('/fuel-trace', authenticate, async (req,res)=>{
+    const result=await routes.read(req.query,true);
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Fuel-Source','database');
+    if(result._storage.pending)res.setHeader('Retry-After',String(result._storage.retryAfter));
+    res.status(result._storage.pending?202:200).json(result);
+  });
   router.get('/trip-route', authenticate, async (req, res) => {
     const result = await routes.read(req.query);
     res.setHeader('Cache-Control', 'no-store');
@@ -39,6 +47,12 @@ export function createFleetxRouter(service = fleetxService, authenticate: Reques
     res.json({ vehicles: await fuelRepository.liveVehicles() });
   });
   router.get('/history/:kind', authenticate, async (req, res) => {
+    if(req.params.kind==='fuel-events') {
+      const result=await events.read(req.query);
+      res.setHeader('Cache-Control','no-store');res.setHeader('X-Fuel-Source','database');
+      if(result._storage.pending)res.setHeader('Retry-After',String(result._storage.retryAfter));
+      res.status(result._storage.pending?202:200).json(result);return;
+    }
     const result = await fuel.history(req.params.kind, req.query);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Fuel-Source', 'database');

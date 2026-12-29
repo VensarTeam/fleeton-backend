@@ -8,6 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "test:fuel-events": "node --require ts-node/register --test --test-isolation=none tests/fuel-events.test.cjs",
     "test:trip-routes": "node --require ts-node/register --test --test-isolation=none tests/trip-routes.test.cjs",
     "test:trips": "node --require ts-node/register --test --test-isolation=none tests/trips.test.cjs",
     "test:fuel": "node --require ts-node/register --test --test-isolation=none tests/fuel.test.cjs",
