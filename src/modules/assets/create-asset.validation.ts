@@ -18,7 +18,7 @@ export const assetFields = {
   reMakeId: ['REMakeId', 'int', true, 0], reModelId: ['REModelId', 'int', true, 0], reCapacityId: ['RECapacityId', 'int', true, 0],
   reSlNo: ['RESlNo', 'text', 50], reFuelType: ['REFuelType', 'int', true, 0], reApplication: ['REApplication', 'text', 4000],
 } as const;
-export type NewAsset = AssetReference & Record<keyof typeof assetFields, string | number | null>;
+export type NewAsset = AssetReference & Record<keyof typeof assetFields, string | number | null> & { fleetxVehicleId?: string };
 export const maxNewAssetFiles = 9;
 export function parseJsonField(value: unknown, name: string): unknown {
   if (typeof value !== 'string') throw new HttpError(400, `${name} must be a JSON multipart field.`);
@@ -27,11 +27,16 @@ export function parseJsonField(value: unknown, name: string): unknown {
 export function newAsset(value: unknown): NewAsset {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'asset must be an object.');
   const fields = value as Record<string, unknown>;
-  if (Object.keys(fields).some(key => !['accnt', 'subcode', 'mjCode', ...Object.keys(assetFields)].includes(key))) throw new HttpError(400, 'Unexpected asset field.');
+  if (Object.keys(fields).some(key => !['accnt', 'subcode', 'mjCode', 'fleetxVehicleId', ...Object.keys(assetFields)].includes(key))) throw new HttpError(400, 'Unexpected asset field.');
   if (![fields.subcode, fields.mjCode].every(item => typeof item === 'number' && Number.isInteger(item))) throw new HttpError(400, 'subcode and mjCode must be JSON integers.');
   const reference = assetReference({ accnt: fields.accnt, subcode: String(fields.subcode), mjCode: String(fields.mjCode) });
   if (reference.subcode < 1) throw new HttpError(400, 'subcode must be positive.');
   const result: Record<string, unknown> = { ...reference };
+  if (fields.fleetxVehicleId !== undefined) {
+    if (typeof fields.fleetxVehicleId !== 'string' || !/^[1-9]\d{0,18}$/.test(fields.fleetxVehicleId)
+      || BigInt(fields.fleetxVehicleId) > 9223372036854775807n) throw new HttpError(400, 'Invalid fleetxVehicleId.');
+    result.fleetxVehicleId = fields.fleetxVehicleId;
+  }
   for (const [name, descriptor] of Object.entries(assetFields)) {
     const [, kind, option, fourth] = descriptor as readonly [string, string, (boolean | number)?, (boolean | number)?];
     let item = fields[name];

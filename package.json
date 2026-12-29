@@ -8,6 +8,9 @@
     "node": ">=24"
   },
   "scripts": {
+    "test:trip-routes": "node --require ts-node/register --test --test-isolation=none tests/trip-routes.test.cjs",
+    "test:trips": "node --require ts-node/register --test --test-isolation=none tests/trips.test.cjs",
+    "test:fuel": "node --require ts-node/register --test --test-isolation=none tests/fuel.test.cjs",
     "test:fleetx": "node --require ts-node/register --test --test-isolation=none tests/fleetx.test.cjs",
     "test:assets": "node --require ts-node/register --test --test-isolation=none tests/create-asset.test.cjs",
     "test:uploads": "node --require ts-node/register --test --test-isolation=none tests/asset-documents.test.cjs",

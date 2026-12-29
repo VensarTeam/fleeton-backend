@@ -4,6 +4,7 @@ import { HttpError } from '../../core/http-error';
 export function createFleetxClient(send: typeof fetch = fetch) {
   let token = process.env.FLEETX_ACCESS_TOKEN?.trim() || '';
   let loginRequest: Promise<void> | undefined;
+  let fuelRetryAt = 0;
 
   async function login() {
     const username = process.env.FLEETX_USERNAME;
@@ -31,6 +32,42 @@ export function createFleetxClient(send: typeof fetch = fetch) {
   }
 
   return {
+    async get(path: string, params: Record<string, string | number | boolean> = {}): Promise<unknown> {
+      if (Date.now() < fuelRetryAt) throw new HttpError(503, 'Fleetx fuel refresh is cooling down after a rate limit. Saved reports remain available.');
+      const allowed = new Set([
+        '/api/v1/fuel_entries/search', '/api/v2/vehicles/search', '/api/v1/tp/vehicles/raw-data',
+        '/api/v1/alarms/', '/api/v1/analytics/account/vehicle/', '/api/v1/analytics/day-wise-aggregation',
+        '/api/v1/overview/utilization/daily', '/api/v1/overview/vehicle-utilization',
+        '/api/v1/trips/byNumber',
+      ]);
+      if (!allowed.has(path)) throw new HttpError(400, 'Unsupported Fleetx fuel data source.');
+      try {
+        if (!token) await renew();
+        const url = new URL(path, 'https://api.fleetx.io');
+        for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
+        const request = () => send(url, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          redirect: 'error', signal: AbortSignal.timeout(30000),
+        });
+        const sentToken = token;
+        let response = await request();
+        if (response.status === 401) {
+          if (token === sentToken) await renew();
+          response = await request();
+        }
+        if (response.status === 429) {
+          const retry = response.headers.get('retry-after');
+          const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : retry ? (Date.parse(retry) - Date.now()) / 1000 : 300;
+          fuelRetryAt = Date.now() + Math.max(60, Math.min(3600, Number.isFinite(seconds) ? seconds : 300)) * 1000;
+          throw new HttpError(503, 'Fleetx fuel request limit reached. Saved reports remain available while refresh waits.');
+        }
+        if (!response.ok) throw new HttpError(502, `Fleetx fuel data is unavailable (HTTP ${response.status}).`);
+        return await response.json();
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(502, 'Fleetx fuel request failed or timed out.');
+      }
+    },
     async live(): Promise<unknown> {
       try {
         if (!token) await renew();

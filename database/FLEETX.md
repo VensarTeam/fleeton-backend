@@ -4,6 +4,7 @@ Deploy to the database configured by the backend, using SSMS or sqlcmd (the file
 
 1. Run `fleetx-tables.sql`. Creates the nine supplied tables under dbo when absent; it does not alter existing tables.
 2. Run `fleetx-save-live.sql`. Creates the epoch-to-IST function first, then creates or updates `dbo.Machinery_FleetX_SaveLive`.
+   Also run `fleetx-asset-mapping.sql` to support explicit Fleetx-to-ERP links, asset GPS badges and the unregistered vehicle list. The backend database user needs SELECT and INSERT on the mapping table.
 3. Grant the backend database user EXECUTE on the procedure and INSERT on `dbo.Machiney_FleetX_ApiLog` (used to record upstream failures).
 4. Set `FLEETX_ACCESS_TOKEN` and/or `FLEETX_USERNAME` / `FLEETX_PASSWORD` in the backend environment, then restart the backend. The frontend's environment is separate and is not read by the backend.
 
@@ -26,3 +27,7 @@ The procedure serializes writes across backend instances and deduplicates histor
 The frontend's existing live proxy remains unchanged. Apply the SQL migration before starting the backend; an older procedure without the result contract may commit data but the API will return 503 until updated. Existing web users with a valid token can invoke the endpoint, consistent with the backend's current write-endpoint authentication.
 
 The supplied optional ERP-equipment mapping remains a commented example. Set the correct ERP table, column, and data type before applying that mapping.
+
+The Assets page requests `GET /api/v1/assets?includeFleetx=true` and shows unmatched Fleetx vehicles in the same table or grid as ERP assets, labelled “Fleetx · Not in ERP”. The default assets API remains ERP-only for other screens. Fleetx-only rows have source=fleetx, unique display IDs and no ERP major code; they offer read-only Fleetx details rather than ERP document, driver, edit or delete actions. The main filters and sorting apply to both sources, including Fleetx-first and GPS-installed-first sorting. No separate list or Add to ERP button is shown. Only ERP rows are saved to the shared local ERP directory cache.
+
+The authenticated unregistered-vehicles API and optional asset.fleetxVehicleId creation field remain available to API clients. Users must supply valid ERP fields to create an asset. The asset, explicit mapping and optional document metadata commit together; unique mapping keys and a serializable transaction prevent duplicate source imports. Explicit links take precedence over registration matching in the GPS column. No ERP vehicle is created merely by displaying a Fleetx-only row.

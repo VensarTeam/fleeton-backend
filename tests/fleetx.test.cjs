@@ -6,6 +6,80 @@ const { createFleetxService } = require('../src/modules/fleetx/fleetx.service');
 const { createFleetxRouter } = require('../src/modules/fleetx/fleetx.routes');
 const { fleetxRepository } = require('../src/modules/fleetx/fleetx.repository');
 const { errorHandler } = require('../src/middleware/error.middleware');
+const { attachFleetxGps, unregisteredFleetxVehicles, fleetxDirectoryRows } = require('../src/modules/assets/asset-gps');
+
+test('combined asset directory appends only unmatched Fleetx vehicles as display-only rows', () => {
+  const vehicle = { vehicleId: '9007199254740993', vehicleNumber: 'TR1616', vehicleName: 'Truck', licensePlate: null, deviceId: 'gps-1', status: 'installed' };
+  const rows = fleetxDirectoryRows([{ Reg_no: 'EX103' }], [vehicle, { ...vehicle, vehicleId: '2', vehicleNumber: 'EX-103' }]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].source, 'fleetx');
+  assert.equal(rows[0].Vehicle_id, 'FLEETX/9007199254740993');
+  assert.equal(rows[0].fleetxGps.status, 'installed');
+  assert.equal(rows[0].MjCode, undefined);
+  assert.equal(fleetxDirectoryRows([], [{ ...vehicle, assetAccnt: 'TR', assetSubcode: 1, assetMjCode: 2 }]).length, 0);
+});
+
+test('unregistered Fleetx list excludes registration matches and explicit ERP mappings', () => {
+  const vehicle = { vehicleId: '1', vehicleNumber: 'TR1616', licensePlate: null, deviceId: 'gps-1', status: 'installed' };
+  assert.equal(unregisteredFleetxVehicles([], [vehicle]).length, 1);
+  assert.equal(unregisteredFleetxVehicles([{ Reg_no: ' tr-1616 ' }], [vehicle]).length, 0);
+  assert.equal(unregisteredFleetxVehicles([], [{ ...vehicle, assetAccnt: 'TR', assetSubcode: 8, assetMjCode: 2 }]).length, 0);
+  const linked = { ...vehicle, assetAccnt: 'TR', assetSubcode: 8, assetMjCode: 2 };
+  const rows = attachFleetxGps([
+    { Category: 'TR', Vehicle_id: 8, MjCode: 2, Reg_no: 'DIFFERENT123' },
+    { Category: 'TR', Vehicle_id: 9, MjCode: 2, Reg_no: 'TR1616' },
+  ], [linked]);
+  assert.equal(rows[0].fleetxGps.status, 'installed');
+  assert.equal(rows[1].fleetxGps.status, 'not_recorded');
+});
+
+test('unregistered vehicles endpoint requires authentication and preserves source IDs', async t => {
+  const app = express();
+  let calls = 0;
+  const list = async () => { calls++; return [{ vehicleId: '9007199254740993', vehicleNumber: 'TR1616' }]; };
+  app.use('/protected', createFleetxRouter(undefined, undefined, list));
+  app.use('/test', createFleetxRouter(undefined, (_req, _res, next) => next(), list));
+  app.use(errorHandler);
+  const server = app.listen(0, '127.0.0.1');
+  await require('node:events').once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.equal((await fetch(base + '/protected/unregistered-vehicles')).status, 401);
+  assert.equal(calls, 0);
+  const response = await fetch(base + '/test/unregistered-vehicles');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal((await response.json()).vehicles[0].vehicleId, '9007199254740993');
+});
+
+test('asset GPS installations match normalized registration or license plate without duplicate rows', () => {
+  const installation = { vehicleId: '9007199254740993', vehicleNumber: 'MH-40 CM 5987', licensePlate: 'MH40CM5987', deviceId: 'tracker-1', status: 'installed' };
+  const [asset] = attachFleetxGps([{ Reg_no: ' mh40cm5987 ' }], [installation]);
+  assert.deepEqual(asset.fleetxGps, { vehicleId: installation.vehicleId, deviceId: 'tracker-1', status: 'installed' });
+  assert.equal(attachFleetxGps([{ Reg_no: 'ALT123' }], [{ ...installation, licensePlate: 'ALT-123' }])[0].fleetxGps.status, 'installed');
+});
+
+test('missing, blank and unmapped registrations are unconfirmed rather than reported installed', () => {
+  const rows = attachFleetxGps([{ Reg_no: null }, { Reg_no: '' }, { Reg_no: 'ERP001' }], [
+    { vehicleId: '1', vehicleNumber: null, licensePlate: '', deviceId: 'tracker', status: 'installed' },
+  ]);
+  assert.equal(rows.length, 3);
+  assert.ok(rows.every(row => row.fleetxGps.status === 'not_recorded' && row.fleetxGps.deviceId === null));
+});
+
+test('duplicate ERP or Fleetx registrations require mapping verification', () => {
+  const installation = { vehicleId: '1', vehicleNumber: 'REG123', licensePlate: null, deviceId: 'tracker', status: 'installed' };
+  assert.ok(attachFleetxGps([{ Reg_no: 'REG123' }, { Reg_no: 'reg-123' }], [installation])
+    .every(row => row.fleetxGps.status === 'ambiguous' && row.fleetxGps.deviceId === null));
+  assert.equal(attachFleetxGps([{ Reg_no: 'REG123' }], [installation, { ...installation, vehicleId: '2' }])[0].fleetxGps.status, 'ambiguous');
+});
+
+test('recorded removals and matched vehicles with no device preserve their status', () => {
+  for (const status of ['removed', 'not_recorded']) {
+    const [asset] = attachFleetxGps([{ Reg_no: 'REG123' }], [{ vehicleId: '1', vehicleNumber: 'REG123', licensePlate: null, deviceId: null, status }]);
+    assert.equal(asset.fleetxGps.status, status);
+  }
+});
 const { startFleetxLiveSync } = require('../src/modules/fleetx/fleetx.scheduler');
 
 const saved = { apiLogId: '42', rowsReceived: 1, rowsSkipped: 0, historyRowsInserted: 1 };

@@ -1,7 +1,8 @@
 import type { RequestHandler } from 'express';
 import { getMssqlPool } from '../../core/database/mssql.connection';
+import { attachFleetxGps, fleetxDirectoryRows, getFleetxInstallations } from './asset-gps';
 
-export const getAssets: RequestHandler = async (_req, res) => {
+export const getAssets: RequestHandler = async (req, res) => {
   const pool = await getMssqlPool();
   const result = await pool.request().query(`
     SELECT
@@ -85,5 +86,8 @@ export const getAssets: RequestHandler = async (_req, res) => {
       ON TRY_CONVERT(int, driver.EmpId) = assignment.PMId
   `);
 
-  res.json({ success: true, assets: result.recordset });
+  const installations = await getFleetxInstallations(pool);
+  const assets = attachFleetxGps(result.recordset, installations);
+  res.json({ success: true, assets: req.query?.includeFleetx === 'true'
+    ? [...assets, ...fleetxDirectoryRows(result.recordset, installations)] : assets });
 };

@@ -33,6 +33,13 @@ test('document count and metadata must match files; latest expiry is kept consis
   assert.equal(asset.insuredUpto, '2027-01-01');
   assert.throws(() => syncDocumentExpiries(newAsset({ ...input, insuredUpto: '2028-01-01' }), docs));
 });
+
+test('Fleetx import keeps BIGINT source IDs as strings and rejects malformed IDs', () => {
+  assert.equal(newAsset({ ...input, fleetxVehicleId: '9007199254740993' }).fleetxVehicleId, '9007199254740993');
+  for (const fleetxVehicleId of [123, '', '0', '-1', '1 OR 1=1', '9223372036854775808']) {
+    assert.throws(() => newAsset({ ...input, fleetxVehicleId }));
+  }
+});
 test('all files validate before uploads; duplicate asset fails before storage', async () => {
   const d = deps();
   await assert.rejects(d.service.create(input, [metadata, metadata], [file(), { ...file(), originalname: 'fake.pdf' }], 'USR001'), e => e.status === 415);
@@ -81,6 +88,7 @@ test('SQL repository commits both tables together and rolls back a failed docume
   t.after(() => { sql.Transaction = original.Transaction; sql.Request = original.Request; connection.getMssqlPool = original.pool; });
   const calls = [];
   let fail = false;
+  let failMapping = false;
   const fakePool = {};
   connection.getMssqlPool = async () => fakePool;
   sql.Transaction = class {
@@ -96,6 +104,11 @@ test('SQL repository commits both tables together and rolls back a failed docume
     async query(text) {
       if (text.includes('SELECT CASE')) return { recordset: [{ invalid: null }] };
       if (text.includes('INSERT INTO Assets.Mast_AssetDetails')) { calls.push('asset'); assert.equal(this.params.CreatedBy, 'USR001'); return {}; }
+      if (text.includes('INSERT dbo.Machiney_FleetX_AssetMapping')) {
+        calls.push('mapping'); assert.equal(this.params.VehicleId, '3310507');
+        if (failMapping) throw new HttpError(409, 'Already mapped');
+        return {};
+      }
       assert.ok(text.includes('INSERT INTO Assets.AssetDocuments'));
       calls.push('document');
       assert.equal(this.params.Accnt, 'LMV');
@@ -111,6 +124,12 @@ test('SQL repository commits both tables together and rolls back a failed docume
   calls.length = 0; fail = true;
   await assert.rejects(newAssetRepository.create(newAsset(input), [doc], 'USR001'));
   assert.deepEqual(calls, ['begin', 'asset', 'document', 'rollback']);
+  calls.length = 0; fail = false;
+  await newAssetRepository.create(newAsset({ ...input, fleetxVehicleId: '3310507' }), [], 'USR001');
+  assert.deepEqual(calls, ['begin', 'asset', 'mapping', 'commit']);
+  calls.length = 0; failMapping = true;
+  await assert.rejects(newAssetRepository.create(newAsset({ ...input, fleetxVehicleId: '3310507' }), [], 'USR001'), { status: 409 });
+  assert.deepEqual(calls, ['begin', 'asset', 'mapping', 'rollback']);
 });
 test('HTTP endpoint requires authentication and accepts matching multipart metadata/files', async t => {
   const app = express();

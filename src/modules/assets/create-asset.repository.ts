@@ -51,8 +51,31 @@ async function validate(request: sql.Request) {
   if (invalid === 'duplicate') throw new HttpError(409, 'An asset already exists for this accnt and subcode.');
   if (invalid) throw new HttpError(400, `Unknown or inactive ${invalid} for this asset.`);
 }
+export async function validateFleetxSource(request: sql.Request, vehicleId: string, registration?: string | number | null) {
+  const result = await request.input('FleetxVehicleId', sql.BigInt, vehicleId)
+    .input('Registration', sql.VarChar(20), registration == null ? null : String(registration)).query<{ invalid: string | null }>(`
+    SELECT CASE
+      WHEN NOT EXISTS (SELECT 1 FROM dbo.Machiney_FleetX_Vehicle WHERE VehicleId=@FleetxVehicleId) THEN 'missing'
+      WHEN EXISTS (SELECT 1 FROM dbo.Machiney_FleetX_AssetMapping WITH (UPDLOCK,HOLDLOCK) WHERE VehicleId=@FleetxVehicleId) THEN 'linked'
+      WHEN @Registration IS NOT NULL AND EXISTS (SELECT 1 FROM Assets.Mast_AssetDetails
+        WHERE NULLIF(UPPER(REPLACE(REPLACE(RegNo,' ',''),'-','')),'')=NULLIF(UPPER(REPLACE(REPLACE(@Registration,' ',''),'-','')),'')) THEN 'registered'
+      WHEN EXISTS (
+        SELECT 1 FROM dbo.Machiney_FleetX_Vehicle v
+        JOIN Assets.Mast_AssetDetails a ON NULLIF(UPPER(REPLACE(REPLACE(LTRIM(RTRIM(a.RegNo)),' ',''),'-','')),'') IN
+          (NULLIF(UPPER(REPLACE(REPLACE(v.VehicleNumber,' ',''),'-','')),''), NULLIF(UPPER(REPLACE(REPLACE(v.LicensePlate,' ',''),'-','')),''))
+        WHERE v.VehicleId=@FleetxVehicleId
+      ) THEN 'registered'
+      ELSE NULL END AS invalid;
+  `);
+  if (result.recordset[0]?.invalid === 'missing') throw new HttpError(404, 'Fleetx vehicle no longer exists. Refresh the list.');
+  if (result.recordset[0]?.invalid) throw new HttpError(409, 'This Fleetx vehicle is already registered or linked to ERP. Refresh the list.');
+}
 export const newAssetRepository: NewAssetRepository = {
-  async validate(asset) { const pool = await getMssqlPool(); await validate(bindNewAsset(pool.request(), asset)); },
+  async validate(asset) {
+    const pool = await getMssqlPool();
+    await validate(bindNewAsset(pool.request(), asset));
+    if (asset.fleetxVehicleId) await validateFleetxSource(pool.request(), asset.fleetxVehicleId, asset.regNo);
+  },
   async create(asset, documents, userId) {
     const pool = await getMssqlPool();
     const transaction = new sql.Transaction(pool);
@@ -62,7 +85,15 @@ export const newAssetRepository: NewAssetRepository = {
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
     try {
       await validate(bindNewAsset(new sql.Request(transaction), asset));
+      if (asset.fleetxVehicleId) await validateFleetxSource(new sql.Request(transaction), asset.fleetxVehicleId, asset.regNo);
       await bindNewAsset(new sql.Request(transaction), asset, userId).query(insertNewAssetSql);
+      if (asset.fleetxVehicleId) {
+        await new sql.Request(transaction).input('VehicleId', sql.BigInt, asset.fleetxVehicleId)
+          .input('Accnt', sql.NVarChar(6), asset.accnt).input('Subcode', sql.Int, asset.subcode)
+          .input('MjCode', sql.Int, asset.mjCode).input('CreatedBy', sql.NVarChar(6), userId)
+          .query(`INSERT dbo.Machiney_FleetX_AssetMapping (VehicleId,Accnt,Subcode,MjCode,CreatedBy)
+            VALUES (@VehicleId,@Accnt,@Subcode,@MjCode,@CreatedBy)`);
+      }
       const saved: AssetDocumentRecord[] = [];
       for (const document of documents) saved.push(await insertAssetDocument(new sql.Request(transaction), asset, document.metadata, document.file, document.filePath, userId));
       commitStarted = true;

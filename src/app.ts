@@ -42,6 +42,68 @@ const openApiSpec = {
   },
   servers: [{ url: '/' }],
   paths: {
+    '/api/v1/fleetx/trip-route': {
+      get: { summary: 'Read saved GPS points for trip playback', security: [{ bearerAuth: [] }],
+        description: 'Indexed SQL daily snapshots, filtered to the exact requested timestamps. Last 30 IST days are synced automatically. Reads never wait for Fleetx. Incomplete coverage returns 202 with partial points and _storage.pending; poll using Retry-After. Missing GPS is not interpolated.',
+        parameters: ['vehicleNumber', 'from', 'to'].map(name => ({ name, in: 'query', required: true, schema: { type: 'string' } })),
+        responses: { '200': { description: 'points and database coverage metadata.' }, '202': { description: 'GPS days are being saved in background.' }, '400': { description: 'Invalid range.' }, '401': { description: 'Sign in required.' }, '404': { description: 'Vehicle not found.' } } },
+    },
+    '/api/v1/fleetx/trip-vehicles': {
+      get: { summary: 'Read the saved Fleetx vehicle list for Trip Management', security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'vehicles from SQL with optional saved live metadata. No Fleetx call.' }, '401': { description: 'Sign in required.' } } },
+    },
+    '/api/v1/fleetx/trip-report': {
+      get: { summary: 'Read indexed trip history from SQL Server', security: [{ bearerAuth: [] }],
+        description: 'The rolling last 30 IST days are synced automatically at startup and every minute. Today and yesterday refresh each minute; older coverage after 24 hours. Reads do not wait for Fleetx. Returns trips starting in the requested interval and _storage with source, savedAt, pending, stale, coveredDays and totalDays. Daily fuel comes from saved fuel reports; reported Fleetx tFuel is not represented as a validated per-trip balance. GPS route playback reads the separate trip-route endpoint, backed by automatic 30-day daily GPS snapshots.',
+        parameters: ['vehicleNumber', 'from', 'to'].map(name => ({ name, in: 'query', required: true, schema: { type: 'string' }, description: name === 'vehicleNumber' ? 'Saved Fleetx vehicle number or license plate.' : 'YYYY-MM-DD or epoch milliseconds. Maximum 31 IST days, today or earlier.' })),
+        responses: { '200': { description: 'Complete saved coverage; trips can be empty.' }, '202': { description: 'Coverage is incomplete. Saved rows are returned while preparation runs; Retry-After gives polling interval.' }, '400': { description: 'Invalid dates or vehicle.' }, '401': { description: 'Sign in required.' }, '404': { description: 'Vehicle not found.' }, '409': { description: 'Vehicle matching is ambiguous.' } } },
+    },
+    '/api/v1/fleetx/sync/trips': {
+      post: { summary: 'Backfill/update saved Fleetx trips', security: [{ bearerAuth: [] }],
+        description: 'No body runs the rolling 30-day backfill for all saved vehicles. Optional vehicleNumber targets one vehicle; optional from/to selects up to 31 days. Per-day coverage checkpoints allow restart/resume. Trip identities are upserted atomically; a stale ongoing row cannot overwrite a completed trip.',
+        requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { vehicleNumber: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } } } } } },
+        responses: { '200': { description: 'success and sync counts or rolling range/vehicle count.' }, '401': { description: 'Sign in required.' }, '502': { description: 'Fleetx trip refresh unavailable.' } } },
+    },
+    '/api/v1/fleetx/fuel-report': {
+      get: {
+        summary: 'Read saved Fleetx fuel reports from SQL Server',
+        security: [{ bearerAuth: [] }],
+        description: 'Reads saved reports without waiting for Fleetx. Today, last 7 days and last 30 days are prepared automatically at startup and maintained by the scheduler. Today refreshes every minute; multi-day recent reports every five minutes. Historical source data is reusable for 24 hours. Missing ranges return HTTP 202 with _storage.pending=true and retryAfter while preparing in the background. Saved stale reports return immediately. _storage includes source, savedAt (UTC ISO or null), and stale. Range boundaries use IST. Saved source data can rebuild a missing report during upstream failures while retaining its older timestamp.',
+        parameters: [
+          ...['from', 'to'].map(name => ({ name, in: 'query', required: true, schema: { type: 'string' }, description: 'YYYY-MM-DD or epoch milliseconds; maximum 31 days.' })),
+          { name: 'view', in: 'query', schema: { type: 'string', enum: ['summary', 'vehicles', 'analytics', 'consumption', 'utilization', 'vehicle-day'] } },
+          { name: 'vehicleNumber', in: 'query', schema: { type: 'string' }, description: 'Required for vehicle-day.' },
+          ...['vehiclesOnly', 'consumption'].map(name => ({ name, in: 'query', schema: { type: 'string', enum: ['0', '1'] } })),
+        ],
+        responses: { '200': { description: 'Saved report with storage freshness metadata.' }, '202': { description: 'Preparing in background. Pending values are unavailable, not zero. Retry-After and _storage.retryAfter indicate polling interval.' }, '400': { description: 'Invalid range or view.' }, '401': { description: 'Sign in required.' }, '503': { description: 'Storage unavailable.' } },
+      },
+    },
+    '/api/v1/fleetx/sync/fuel': {
+      post: { summary: 'Fetch and persist a Fleetx fuel report range', security: [{ bearerAuth: [] }],
+        description: 'JSON body uses from, to, view and optional analytics flags/vehicleNumber. Fresh snapshots are reused. A unique request key prevents duplicate rows; database writes are serialized by request key.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['from', 'to'], properties: { from: { type: 'string' }, to: { type: 'string' }, view: { type: 'string' } } } } } },
+        responses: { '200': { description: 'success and savedAt; the report was read after saving.' }, '401': { description: 'Sign in required.' }, '503': { description: 'Upstream cooldown or storage unavailable.' } } },
+    },
+    '/api/v1/fleetx/fuel-live': {
+      get: { summary: 'Read the latest saved live vehicle snapshot for fuel reporting', security: [{ bearerAuth: [] }], responses: { '200': { description: 'vehicles array from the latest successful live SQL API log, empty if not yet synced.' }, '401': { description: 'Sign in required.' } } },
+    },
+    '/api/v1/fleetx/history/{kind}': {
+      get: { summary: 'Read persisted vehicle fuel events, trips, alerts or timeline', security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'kind', in: 'path', required: true, schema: { type: 'string', enum: ['fuel-events', 'trips', 'alerts', 'timeline'] } },
+          ...['from', 'to', 'vehicleNumber', 'vehicleId', 'date'].map(name => ({ name, in: 'query', schema: { type: 'string' } }))],
+        responses: { '200': { description: 'Persisted history in the existing response format.' }, '400': { description: 'Invalid vehicle or date range.' }, '401': { description: 'Sign in required.' } } },
+    },
+    '/api/v1/fleetx/unregistered-vehicles': {
+      get: {
+        summary: 'List synced Fleetx vehicles not registered or explicitly linked to ERP',
+        security: [{ bearerAuth: [] }],
+        description: 'Excludes normalized registration/license-plate matches and explicit Fleetx-to-ERP mappings. Reads saved Fleetx data without triggering an upstream request. Includes vehicleId, vehicleNumber, licensePlate, vehicleName, deviceId, gpsStatus, fuelType and lastUpdatedAt. Sorting and search are provided in the frontend.',
+        responses: {
+          '200': { description: 'success and a vehicles array, empty when all vehicles are registered.' },
+          '401': { description: 'Sign in required.' }, '500': { description: 'Database query failed.' },
+        },
+      },
+    },
     '/api/v1/fleetx/sync/live': {
       post: {
         summary: 'Fetch Fleetx live vehicles and save them in SQL Server',
@@ -287,7 +349,8 @@ const openApiSpec = {
       post: createAssetOperation,
       get: {
         summary: 'Get all assets',
-        description: 'Returns every asset from Assets.Mast_AssetDetails.',
+        description: 'Returns every asset from Assets.Mast_AssetDetails, with fleetxGps containing status (installed, removed, not_recorded or ambiguous), deviceId and vehicleId (string identifiers or null). Matches synced Fleetx installations by registration or license plate, ignoring spaces, hyphens and letter case. Explicit ERP mappings take precedence. With includeFleetx=true, also appends unmatched Fleetx vehicles as display-only rows with source=fleetx and no ERP major code. Default responses remain ERP-only. Duplicate registration mappings require verification. Missing synced records do not prove a device is absent. Fleetx tables must be deployed.',
+        parameters: [{ name: 'includeFleetx', in: 'query', schema: { type: 'boolean', default: false }, description: 'Include Fleetx-only vehicles in the asset directory.' }],
         operationId: 'getAssets',
         responses: {
           '200': {
