@@ -246,3 +246,13 @@ Document IDs are strings; `filePath` contains a B3 object key. Use the existing
 authenticated download API for temporary signed URLs. OpenAPI examples are at
 `/api-docs`. No frontend layout changes are part of this endpoint.
 
+
+## Estimated diesel spend in production
+
+Deploy the backend and frontend changes together. The browser calls authenticated `POST /api/v1/fleetx/diesel-prices`; production reverse proxies must send this path to the backend and forward JSON bodies and Authorization headers. The frontend Node proxy also forwards this path when it serves the entire site.
+
+Set FLEETX_USERNAME and FLEETX_PASSWORD on the backend (not VITE variables). The backend resolves each historical refueling location and fetches the matching published district diesel price. Allow outbound HTTPS to api.fleetx.io and www.hindustantimes.com. Successful prices are stored in the existing dbo.Machiney_FleetX_FuelData source cache; no additional database migration is required. The UI reports failed requests with a Retry action instead of silently hiding the estimate.
+
+Build and restart both applications after deployment. An unauthenticated POST with JSON to the pricing path should return HTTP 401 JSON; an HTML response or HTTP 404 indicates incorrect routing or an old backend deployment. Existing frontend-only /api/fuel/diesel-prices is retained as a Node-proxy compatibility alias.
+
+Validation: node --require ts-node/register --test --test-isolation=none tests/diesel-prices.test.cjs

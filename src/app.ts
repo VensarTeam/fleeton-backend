@@ -70,6 +70,14 @@ const openApiSpec = {
         requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { vehicleNumber: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } } } } } },
         responses: { '200': { description: 'success and sync counts or rolling range/vehicle count.' }, '401': { description: 'Sign in required.' }, '502': { description: 'Fleetx trip refresh unavailable.' } } },
     },
+    '/api/v1/fleetx/diesel-prices': {
+      post: {
+        summary: 'Read date-specific district diesel prices for estimated spend', security: [{ bearerAuth: [] }],
+        description: 'Resolves historical fill coordinates with server-side Fleetx credentials. Uses published city/district prices for the requested calendar date, including the current-day record. Successful rates persist in the existing Fleetx fuel-data table; unavailable rates remain null and are never replaced with a current or invented historical rate.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['queries'], properties: { queries: { type: 'array', maxItems: 100, items: { type: 'object', required: ['id','date','location'], properties: { id: { type: 'string' }, date: { type: 'string', format: 'date' }, location: { type: 'string', maxLength: 1000 }, point: { type: 'object', properties: { lat: { type: 'number', minimum: -90, maximum: 90 }, lng: { type: 'number', minimum: -180, maximum: 180 } } } } } } } } } } },
+        responses: { '200': { description: 'prices array with each query id and price or null.' }, '400': { description: 'Invalid price queries.' }, '401': { description: 'Sign in required.' }, '502': { description: 'Historical refueling locations unavailable.' } },
+      },
+    },
     '/api/v1/fleetx/fuel-report': {
       get: {
         summary: 'Read saved Fleetx fuel reports from SQL Server',
