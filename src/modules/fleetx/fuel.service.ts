@@ -88,7 +88,7 @@ export function createFuelService(client = createFleetxClient(), repository = fu
         let upstream: unknown;
         try { upstream = await client.get(path, params); }
         catch (error) {
-          if (stored && profile !== 'history') return use(stored, true);
+          if (stored) return use(stored, true);
           throw error;
         }
         if (compact && !Array.isArray(upstream)) throw new HttpError(502, 'Invalid fuel sensor response.');
@@ -231,9 +231,12 @@ export function createFuelService(client = createFleetxClient(), repository = fu
       if (running.size >= 40) throw new HttpError(429, 'Too many fuel reports are being prepared.');
       const job = historyQueue.catch(() => undefined).then(async () => {
         try {
-          const result = await vehicleHistory(kind, new URLSearchParams(query), sourceRequest('history'));
+          let sourceTime = now();
+          const result = await vehicleHistory(kind, new URLSearchParams(query), sourceRequest('history', (savedAt, fallback) => {
+            if (fallback) sourceTime = Math.min(sourceTime, savedAt.getTime());
+          }));
           if (result.status !== 200) throw new HttpError(result.status, 'Invalid vehicle history request.');
-          await repository.save({ kind: 'report', key, path, query, start: range.start, end: range.end, payload: result.body });
+          await repository.save({ kind: 'report', key, path, query, start: range.start, end: range.end, payload: result.body, savedAt: new Date(sourceTime) });
           const stored = await repository.read('report', key);
           if (!stored) throw new Error('Vehicle history was not persisted.');
           return stored;

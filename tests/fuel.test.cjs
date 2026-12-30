@@ -246,6 +246,19 @@ test('fuel event histories are stored and repeated reads work offline', async ()
   await assert.rejects(state.service.history('timeline', { ...query, to: '2027-02-01' }), /valid fuel/);
 });
 
+test('alerts rebuild from saved sources during an upstream cooldown without advancing capture time', async () => {
+  const state = setup();
+  const query = { ...input, vehicleNumber: 'EX103' };
+  const first = await state.service.history('alerts', query);
+  const canonical = fuelQuery({ ...query, view: 'vehicle-day' });
+  state.rows.delete('report' + fuelKey('/history/alerts', canonical.query));
+  state.advance(61000);
+  state.offline();
+  const rebuilt = await state.service.history('alerts', query);
+  assert.deepEqual(rebuilt.payload, first.payload);
+  assert.equal(rebuilt.savedAt.getTime(), first.savedAt.getTime());
+});
+
 test('daily sensor bounds preserve period balances and limit requests to one IST day', async () => {
   const { getFuelConsumption, fuelReportRange } = require('../src/modules/fleetx/fuel/fleetxFuelReports.js');
   const raw = [
