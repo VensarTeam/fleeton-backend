@@ -53,15 +53,15 @@ function sensorConsumption(range,vehicleNumber,raw,alarmReport) {
   let opening=first.fuel,priorDate
   for(const [date,points] of byDay) {
     // Do not bridge a full day of missing sensor data.
-    if(priorDate&&Date.parse(date)-Date.parse(priorDate)>DAY) return {days:[],total:null,opening:first.fuel,closing:last.fuel,filled:null}
+    if(priorDate&&Date.parse(date)-Date.parse(priorDate)>DAY) opening=points[0].fuel
     const closing=points.at(-1).fuel,filled=fillDays.get(date)??0
     const litres=opening+filled-closing
-    if(litres<0)return {days:[],total:null,opening:first.fuel,closing:last.fuel,filled:null}
-    days.push({date,litres,openingLitres:round(opening),closingLitres:round(closing),filledLitres:round(filled)})
+    days.push({date,litres:litres<0?null:litres,openingLitres:round(opening),closingLitres:round(closing),filledLitres:round(filled)})
     opening=closing;priorDate=date
   }
   const filled=[...fills.values()].reduce((sum,fill)=>sum+fill.litres,0)
-  return {days,total:round(first.fuel+filled-last.fuel),opening:round(first.fuel),closing:round(last.fuel),filled:round(filled),startMs:first.time,endMs:last.time}
+  const valid=days.filter(day=>day.litres!==null)
+  return {days,total:valid.length?round(valid.reduce((sum,day)=>sum+day.litres,0)):null,opening:round(first.fuel),closing:round(last.fuel),filled:round(filled),startMs:first.time,endMs:last.time}
 }
 
 // A balance needs the first/last valid reading per IST day, not every GPS attribute.

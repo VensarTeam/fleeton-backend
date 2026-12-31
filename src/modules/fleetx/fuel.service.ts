@@ -38,6 +38,7 @@ export function fuelQuery(input: Record<string, unknown>) {
     throw new HttpError(400, 'Unsupported fuel report view.');
   }
   const query: Record<string, string> = { from: String(range.start), to: String(range.end), view };
+  if(['vehicles','summary','consumption'].includes(view))query.calculation='daily-fuel-balance-v2';
   if (view === 'analytics') {
     query.vehiclesOnly = input.vehiclesOnly === '1' ? '1' : '0';
     query.consumption = input.consumption === '0' ? '0' : '1';

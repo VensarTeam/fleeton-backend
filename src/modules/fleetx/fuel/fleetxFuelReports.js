@@ -197,7 +197,7 @@ async function getDailyFuelReport(range, request, byVehicle = false) {
     for (const row of usage) {
       const date = reportDay(row.date)
       const litres = measure(row.totalFuelConsumption)
-      if (date >= range.from && date <= range.to && litres !== null && litres >= 0) {
+      if (date >= range.from && date <= range.to && (litres === null || litres >= 0)) {
         readings.push({ fuelKind: fuelKind(row.fuelType) ?? kinds.get(String(row.vehicleId)), vehicle: labels.get(String(row.vehicleId)) || String(row.vehicleId), date, litres,
           openingLitres:row.openingLitres,closingLitres:row.closingLitres,filledLitres:row.filledLitres })
       }
