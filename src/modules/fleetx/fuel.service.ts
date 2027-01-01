@@ -58,6 +58,7 @@ export function createFuelService(client = createFleetxClient(), repository = fu
   const failures = new Map<string, { retryAt: number; message: string }>();
   // Bound account-wide upstream traffic; identical views share a promise.
   let queue: Promise<unknown> = Promise.resolve();
+  let distanceQueue: Promise<unknown> = Promise.resolve();
   let odometerQueue: Promise<unknown> = Promise.resolve();
   const odometerProgress = new Map<string, {vehicle:string;date:string;odometer:number|null;time:number|null}[]>();
   let historyQueue: Promise<unknown> = Promise.resolve();
@@ -110,7 +111,10 @@ export function createFuelService(client = createFleetxClient(), repository = fu
     const existing = running.get(key);
     if (existing) return existing;
     if (running.size >= 40) throw new HttpError(429, 'Too many fuel reports are being prepared. Retry shortly.');
-    const job = (query.view === 'odometer' ? odometerQueue : queue).catch(() => undefined).then(async () => {
+    // Keep distance charts moving while fuel reports download sensor history.
+    // sourceRequest still serializes upstream calls and retains account pacing.
+    const distanceOnly = query.view === 'analytics' && query.consumption === '0';
+    const job = (distanceOnly ? distanceQueue : query.view === 'odometer' ? odometerQueue : queue).catch(() => undefined).then(async () => {
       const current = await repository.read('report', key);
       if (freshReport(current, range)) return current!;
       if (query.view === 'summary' || query.view === 'consumption') {
@@ -176,7 +180,8 @@ export function createFuelService(client = createFleetxClient(), repository = fu
       return saved;
     }).finally(() => running.delete(key));
     running.set(key, job);
-    if(query.view === 'odometer') odometerQueue = job;
+    if(distanceOnly) distanceQueue = job;
+    else if(query.view === 'odometer') odometerQueue = job;
     else queue = job;
     return job;
   }

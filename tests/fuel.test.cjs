@@ -45,6 +45,40 @@ test('fuel query rejects invalid dates/views and canonicalizes equivalent IST ra
   assert.equal(fuelKey('/a', { x: 1, y: 2 }), fuelKey('/a', { y: 2, x: 1 }));
 });
 
+test('distance-only analytics finish while a fuel report is still being prepared', async () => {
+  const state=setup();
+  const reportKey=fuelQuery(input).key;
+  let release,started;
+  const blocked=new Promise(resolve=>{release=resolve});
+  const entered=new Promise(resolve=>{started=resolve});
+  // Hold the main report job to model a long fuel preparation operation.
+  const rows=state.rows;
+  const repo={
+    async read(kind,key){if(kind==='report'&&key===reportKey){started();await blocked}return rows.get(kind+key)},
+    async save(data){rows.set(data.kind+data.key,{payload:structuredClone(data.payload),savedAt:new Date(clock)})},
+    async recentQueries(){return []},
+  };
+  const calls=[];
+  const client={async get(path){
+    calls.push(path);
+    if(path.includes('analytics/account'))return [{vehicleNumber:'EX103',totalOdometer:125}];
+    if(path.includes('vehicles/search')||path.includes('fuel_entries'))return {content:[],totalPages:0,last:true};
+    throw Error('Unexpected source '+path);
+  }};
+  const service=createFuelService(client,repo,()=>clock);
+  const heavy=service.sync(input);
+  await entered;
+  let timer;
+  try{
+    const distance=await Promise.race([
+      service.sync({...input,view:'analytics',vehiclesOnly:'1',consumption:'0'}),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Distance blocked behind fuel preparation')),2000)}),
+    ]);
+    assert.equal(distance.payload.vehicles[0].distance,125);
+    assert.deepEqual(calls,['/api/v1/analytics/account/vehicle/']);
+  }finally{clearTimeout(timer);release();await heavy}
+});
+
 test('automatic windows match Today, 7 days and 30 days across IST midnight and year boundaries', () => {
   const plan=automaticFuelQueries(Date.parse('2026-12-31T20:00:00Z'));
   assert.equal(plan.length,12);
